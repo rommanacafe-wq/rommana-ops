@@ -38,7 +38,7 @@ export default function SignupPage() {
       return
     }
 
-    setMessage('Account created successfully. You can now log in.')
+    setMessage('Account created. A manager needs to approve it before you can see the app.')
     setLoading(false)
 
     setTimeout(() => {

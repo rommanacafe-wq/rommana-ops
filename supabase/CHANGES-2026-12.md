@@ -13,3 +13,7 @@ Applied migrations (see Supabase → Database → Migrations):
   ADDS the finished prep batch (e.g. +20 Manaeesh Dough) to stock.
 - author_names_on_notes_and_sop_logs — first names saved on shift notes and checklist completions
 - lock_down_new_function_grants
+- catering_manual_orders — source / total_amount / deposit_amount columns, item unit_price,
+  trigger that keeps client_* and customer_* columns in sync and fills required fields
+  (fixes Square import, which could not save), any active staff can add/update orders
+- new_signups_need_approval — new accounts start inactive until an admin switches them on

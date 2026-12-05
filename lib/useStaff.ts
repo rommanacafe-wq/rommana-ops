@@ -27,9 +27,13 @@ export function useStaff() {
       }
       const { data: p } = await supabase
         .from('profiles')
-        .select('id, first_name, role')
+        .select('id, first_name, role, is_active')
         .eq('id', data.user.id)
         .single()
+      if (p && p.is_active === false) {
+        router.replace('/dashboard') // shows the "waiting for approval" screen
+        return
+      }
       if (!cancelled) {
         setProfile((p as StaffProfile) ?? { id: data.user.id, first_name: null, role: 'staff' })
         setLoading(false)

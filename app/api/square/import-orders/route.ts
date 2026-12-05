@@ -314,7 +314,8 @@ export async function POST() {
             customer_email: customer.email,
             event_date: getEventDate(order),
             fulfillment_type: getFulfillmentType(order),
-            status: order.state?.toLowerCase() || 'pending',
+            status: mapSquareState(order.state),
+            source: 'square',
             notes:
               order.fulfillments?.[0]?.pickup_details?.note ||
               order.fulfillments?.[0]?.delivery_details?.note ||
@@ -387,5 +388,19 @@ export async function POST() {
       },
       { status: 500 }
     )
+  }
+}
+// Square order states -> our catering statuses (the database only accepts these).
+function mapSquareState(state?: string) {
+  switch ((state || '').toUpperCase()) {
+    case 'COMPLETED':
+      return 'completed'
+    case 'CANCELED':
+    case 'CANCELLED':
+      return 'cancelled'
+    case 'OPEN':
+      return 'confirmed'
+    default:
+      return 'inquiry'
   }
 }

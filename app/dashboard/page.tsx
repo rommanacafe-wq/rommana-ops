@@ -18,11 +18,32 @@ export default async function DashboardPage() {
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('first_name, role')
+    .select('first_name, role, is_active')
     .eq('id', user.id)
     .single()
 
   const isAdmin = profile?.role === 'admin'
+
+  // New sign-ups wait for an admin to switch them on (Admin → Profiles).
+  if (!profile?.is_active) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#f7f1e8] p-8">
+        <div className="max-w-md rounded-3xl bg-white p-8 text-center shadow-sm">
+          <p className="text-sm uppercase tracking-[0.2em] text-[#620b0b]">Rommana Ops</p>
+          <h1 className="mt-2 text-2xl font-semibold text-[#2a1a1a]">
+            Salaam{profile?.first_name ? `, ${profile.first_name}` : ''}!
+          </h1>
+          <p className="mt-3 text-[#6b5a52]">
+            Your account is waiting for a manager to approve it. Once it’s switched on, sign in again and
+            you’ll see everything.
+          </p>
+          <div className="mt-6 flex justify-center">
+            <ProfileMenu />
+          </div>
+        </div>
+      </main>
+    )
+  }
 
 
   const now = new Date().toISOString()

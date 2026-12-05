@@ -85,21 +85,79 @@ export default function OrderDetailsPage() {
       <div className="mx-auto max-w-5xl">
 
         {/* Header */}
-        <div className="mb-6">
-          <p className="text-sm uppercase tracking-[0.2em] text-[#620b0b] mb-2">
-            Catering Order
-          </p>
+        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-sm uppercase tracking-[0.2em] text-[#620b0b] mb-2">
+              Catering Order · {order?.status || ''}
+            </p>
 
-          <h1 className="text-3xl font-semibold text-[#2a1a1a]">
-            {order?.customer_name || 'Unnamed Order'}
-          </h1>
+            <h1 className="text-3xl font-semibold text-[#2a1a1a]">
+              {order?.customer_name || order?.client_name || 'Unnamed Order'}
+            </h1>
 
-          <p className="mt-2 text-sm text-[#6b5a52]">
-            {order?.event_date
-              ? new Date(order.event_date).toLocaleString()
-              : 'No event date'}
-          </p>
+            <p className="mt-2 text-sm text-[#6b5a52]">
+              {order?.event_date
+                ? new Date(order.event_date).toLocaleString('en-CA', {
+                    weekday: 'short',
+                    month: 'short',
+                    day: 'numeric',
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  })
+                : 'No event date'}
+              {' · '}
+              {order?.pickup_delivery_type === 'delivery' ? 'Delivery' : 'Pickup'}
+            </p>
+          </div>
+
+          <Link
+            href={`/catering-orders/${params.id}/edit`}
+            className="rounded-2xl bg-[#620b0b] px-5 py-3 text-sm font-bold text-white"
+          >
+            Edit order
+          </Link>
         </div>
+
+        {order && (
+          <div className="mb-6 grid gap-3 rounded-3xl border border-[#e7ddd1] bg-white p-6 text-sm shadow-sm md:grid-cols-2">
+            <p>
+              <span className="text-[#6b5a52]">Phone:</span> {order.customer_phone || order.phone || '—'}
+            </p>
+            <p>
+              <span className="text-[#6b5a52]">Email:</span> {order.customer_email || order.email || '—'}
+            </p>
+            {order.company_name && (
+              <p>
+                <span className="text-[#6b5a52]">Company:</span> {order.company_name}
+              </p>
+            )}
+            {order.guest_count != null && (
+              <p>
+                <span className="text-[#6b5a52]">Guests:</span> {order.guest_count}
+              </p>
+            )}
+            {order.delivery_address && (
+              <p className="md:col-span-2">
+                <span className="text-[#6b5a52]">Deliver to:</span> {order.delivery_address}
+              </p>
+            )}
+            <p>
+              <span className="text-[#6b5a52]">Payment:</span> {String(order.payment_status || 'unpaid').replace('_', ' ')}
+              {order.total_amount != null && ` · total $${Number(order.total_amount).toFixed(2)}`}
+              {order.deposit_amount != null && ` · deposit $${Number(order.deposit_amount).toFixed(2)}`}
+            </p>
+            <p>
+              <span className="text-[#6b5a52]">Taken via:</span> {order.square_order_id ? 'Square' : order.source || 'phone'}
+            </p>
+            {order.allergy_notes && (
+              <p className="rounded-2xl bg-red-50 p-3 font-semibold text-red-700 md:col-span-2">⚠ {order.allergy_notes}</p>
+            )}
+            {order.notes && <p className="md:col-span-2">{order.notes}</p>}
+            {order.internal_notes && (
+              <p className="rounded-2xl bg-[#faf7f2] p-3 text-[#6b5a52] md:col-span-2">Staff note: {order.internal_notes}</p>
+            )}
+          </div>
+        )}
 
         {/* Add Item Card */}
         <div className="mb-6 rounded-3xl border border-[#e7ddd1] bg-white p-6 shadow-sm">
