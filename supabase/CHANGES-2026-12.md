@@ -17,3 +17,7 @@ Applied migrations (see Supabase → Database → Migrations):
   trigger that keeps client_* and customer_* columns in sync and fills required fields
   (fixes Square import, which could not save), any active staff can add/update orders
 - new_signups_need_approval — new accounts start inactive until an admin switches them on
+- sop_sections_started_at_handover — sop_tasks.section / help_text, sop_logs.started_at, and a trigger that
+  turns checklist completion notes into shift notes (closing → "handover")
+- load_rommana_checklists_dec2026 — new Opening (21 steps), Closing (30), Bathroom Check, Mid-Shift Reset;
+  old test Opening/Closing lists and old Bathroom Cleaning set inactive (history kept)

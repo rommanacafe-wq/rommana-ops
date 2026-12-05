@@ -10,6 +10,8 @@ type SopTask = {
   task_text: string;
   task_order: number;
   is_required: boolean;
+  section: string | null;
+  help_text: string | null;
 };
 
 export default function EditSopPage({
@@ -76,6 +78,22 @@ export default function EditSopPage({
     );
   }
 
+  function updateField(index: number, field: "section" | "help_text", value: string) {
+    setTasks((prev) =>
+      prev.map((task, i) => (i === index ? { ...task, [field]: value } : task))
+    );
+  }
+
+  function moveTask(index: number, dir: -1 | 1) {
+    setTasks((prev) => {
+      const j = index + dir;
+      if (j < 0 || j >= prev.length) return prev;
+      const copy = [...prev];
+      [copy[index], copy[j]] = [copy[j], copy[index]];
+      return copy;
+    });
+  }
+
   function toggleRequired(index: number) {
     setTasks((prev) =>
       prev.map((task, i) =>
@@ -92,6 +110,9 @@ export default function EditSopPage({
         task_text: "",
         task_order: prev.length + 1,
         is_required: true,
+        // new tasks go in the same section as the last one
+        section: prev.length ? prev[prev.length - 1].section : null,
+        help_text: null,
       },
     ]);
   }
@@ -145,6 +166,8 @@ export default function EditSopPage({
         task_order: index + 1,
         task_text: task.task_text.trim(),
         is_required: task.is_required,
+        section: task.section?.trim() || null,
+        help_text: task.help_text?.trim() || null,
       }))
       .filter((task) => task.task_text.length > 0);
 
@@ -326,10 +349,22 @@ export default function EditSopPage({
 
                       <div className="flex-1">
                         <input
+                          value={task.section ?? ""}
+                          onChange={(e) => updateField(index, "section", e.target.value)}
+                          placeholder="Section (e.g. Barista Station)"
+                          className="mb-2 w-full rounded-xl border border-[#e7ddd1] bg-white px-3 py-2 text-sm font-semibold text-[#620b0b] outline-none focus:border-[#620b0b]"
+                        />
+                        <input
                           value={task.task_text}
                           onChange={(e) => updateTask(index, e.target.value)}
                           placeholder={`Task ${index + 1}`}
                           className="w-full rounded-xl border border-[#e7ddd1] bg-white p-3 outline-none focus:border-[#620b0b]"
+                        />
+                        <input
+                          value={task.help_text ?? ""}
+                          onChange={(e) => updateField(index, "help_text", e.target.value)}
+                          placeholder="Extra help for staff (optional)"
+                          className="mt-2 w-full rounded-xl border border-[#e7ddd1] bg-white px-3 py-2 text-sm outline-none focus:border-[#620b0b]"
                         />
 
                         <div className="mt-3 flex items-center justify-between gap-3">
@@ -341,6 +376,11 @@ export default function EditSopPage({
                             />
                             Required
                           </label>
+
+                          <span className="flex gap-1">
+                            <button type="button" onClick={() => moveTask(index, -1)} className="rounded-lg border border-[#e7ddd1] bg-white px-2 text-sm">↑</button>
+                            <button type="button" onClick={() => moveTask(index, 1)} className="rounded-lg border border-[#e7ddd1] bg-white px-2 text-sm">↓</button>
+                          </span>
 
                           <button
                             type="button"
