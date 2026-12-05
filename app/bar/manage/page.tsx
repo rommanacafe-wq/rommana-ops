@@ -8,12 +8,12 @@ import { useStaff } from '@/lib/useStaff'
 
 type Item = { id: string; name: string; unit: string; category: string }
 
-type IngRow = { inventory_item_id: string; quantity: string; unit: string; size_label: string; is_optional: boolean; notes: string }
+type IngRow = { inventory_item_id: string; quantity: string; unit: string; size_label: string; is_optional: boolean; notes: string; display_amount: string; deduct_stock: boolean }
 type StepRow = { step_title: string; instruction: string; quality_note: string }
 
 type DrinkSummary = { id: string; name: string; category: string | null; show_on_bar: boolean; display_order: number; internal_notes: string | null }
 
-const emptyIng = (): IngRow => ({ inventory_item_id: '', quantity: '', unit: '', size_label: '', is_optional: false, notes: '' })
+const emptyIng = (): IngRow => ({ inventory_item_id: '', quantity: '', unit: '', size_label: '', is_optional: false, notes: '', display_amount: '', deduct_stock: true })
 const emptyStep = (): StepRow => ({ step_title: '', instruction: '', quality_note: '' })
 
 export default function ManageDrinksPage() {
@@ -79,7 +79,7 @@ export default function ManageDrinksPage() {
       .from('recipes')
       .select(
         `id, name, category, sizes, bar_notes, show_on_bar, display_order, selling_price,
-         recipe_ingredients ( inventory_item_id, quantity, unit, size_label, is_optional, notes ),
+         recipe_ingredients ( inventory_item_id, quantity, unit, size_label, is_optional, notes, display_amount, deduct_stock ),
          recipe_steps ( step_number, step_title, instruction, quality_note )`
       )
       .eq('id', id)
@@ -109,6 +109,8 @@ export default function ManageDrinksPage() {
             size_label: x.size_label ?? '',
             is_optional: !!x.is_optional,
             notes: x.notes ?? '',
+            display_amount: x.display_amount ?? '',
+            deduct_stock: x.deduct_stock !== false,
           }))
         : [emptyIng()]
     )
@@ -170,6 +172,8 @@ export default function ManageDrinksPage() {
             size_label: i.size_label || null,
             is_optional: i.is_optional,
             notes: i.notes.trim() || null,
+            display_amount: i.display_amount.trim() || null,
+            deduct_stock: i.deduct_stock,
           }))
         )
         if (error) throw error
@@ -376,6 +380,20 @@ export default function ManageDrinksPage() {
                     >
                       Remove
                     </button>
+                    <input
+                      className={`${input} col-span-8 md:col-span-6`}
+                      placeholder="What baristas see, e.g. “2 pumps” (blank = qty + unit)"
+                      value={ing.display_amount}
+                      onChange={(e) => setIng(i, { display_amount: e.target.value })}
+                    />
+                    <label className="col-span-4 flex items-center gap-2 text-xs md:col-span-6">
+                      <input
+                        type="checkbox"
+                        checked={ing.deduct_stock}
+                        onChange={(e) => setIng(i, { deduct_stock: e.target.checked })}
+                      />
+                      Take off stock when made
+                    </label>
                   </div>
                 )
               })}

@@ -21,3 +21,7 @@ Applied migrations (see Supabase → Database → Migrations):
   turns checklist completion notes into shift notes (closing → "handover")
 - load_rommana_checklists_dec2026 — new Opening (21 steps), Closing (30), Bathroom Check, Mid-Shift Reset;
   old test Opening/Closing lists and old Bathroom Cleaning set inactive (history kept)
+- drink_display_amounts — recipe_ingredients.display_amount (what baristas see, e.g. "2 pumps") and
+  deduct_stock (false = shown but not taken off stock)
+- drink_menu_loader_and_new_items — 13 new stock items for drinks (syrups, lemonade base, tahini, mint, teas…)
+  and the 29-drink menu from Rommana's specs; replaced starter drafts set inactive

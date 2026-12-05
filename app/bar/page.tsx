@@ -14,6 +14,7 @@ type Ingredient = {
   size_label: string | null
   is_optional: boolean
   notes: string | null
+  display_amount: string | null
   inventory_items: { name: string; current_quantity: number; unit: string; reorder_level: number } | null
 }
 
@@ -73,7 +74,7 @@ export default function BarPage() {
       .from('recipes')
       .select(
         `id, name, category, sizes, bar_notes, show_on_bar, display_order, selling_price,
-         recipe_ingredients ( id, quantity, unit, size_label, is_optional, notes,
+         recipe_ingredients ( id, quantity, unit, size_label, is_optional, notes, display_amount,
            inventory_items ( name, current_quantity, unit, reorder_level ) ),
          recipe_steps ( id, step_number, step_title, instruction, quality_note )`
       )
@@ -368,7 +369,7 @@ export default function BarPage() {
                     {i.notes && <span className="block text-xs text-[#6b5a52]">{i.notes}</span>}
                   </span>
                   <span className="font-semibold text-[#620b0b]">
-                    {fmtQty(i.quantity)} {i.unit}
+                    {i.display_amount || `${fmtQty(i.quantity)} ${i.unit}`}
                   </span>
                 </li>
               ))}
