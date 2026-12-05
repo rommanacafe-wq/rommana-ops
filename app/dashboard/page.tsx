@@ -121,7 +121,7 @@ export default async function DashboardPage() {
             <span className="text-3xl">☕</span>
             <span>
               <span className="block text-xl font-semibold text-[#2a1a1a]">Bar</span>
-              <span className="text-sm text-[#6b5a52]">Drink recipes · Made it</span>
+              <span className="text-sm text-[#6b5a52]">Drink recipes & photos</span>
             </span>
           </Link>
           <Link href="/kitchen" className={bigTile}>

@@ -25,3 +25,7 @@ Applied migrations (see Supabase → Database → Migrations):
   deduct_stock (false = shown but not taken off stock)
 - drink_menu_loader_and_new_items — 13 new stock items for drinks (syrups, lemonade base, tahini, mint, teas…)
   and the 29-drink menu from Rommana's specs; replaced starter drafts set inactive
+- drink_menu_round2_from_canva — Espresso, Canadiano, Cappuccino, Caramel Latte, Vanilla/Lavender Matcha,
+  Green Tea, Rommana & Akka refreshers (Lemonade / Red Bull)
+- drink_photos — recipes.image_url + public "drink-photos" storage bucket (managers upload)
+- Bar is now recipe cards only: "Made it" removed, drinks no longer change stock

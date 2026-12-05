@@ -11,7 +11,7 @@ type Item = { id: string; name: string; unit: string; category: string }
 type IngRow = { inventory_item_id: string; quantity: string; unit: string; size_label: string; is_optional: boolean; notes: string; display_amount: string; deduct_stock: boolean }
 type StepRow = { step_title: string; instruction: string; quality_note: string }
 
-type DrinkSummary = { id: string; name: string; category: string | null; show_on_bar: boolean; display_order: number; internal_notes: string | null }
+type DrinkSummary = { id: string; name: string; category: string | null; show_on_bar: boolean; display_order: number; internal_notes: string | null; image_url: string | null }
 
 const emptyIng = (): IngRow => ({ inventory_item_id: '', quantity: '', unit: '', size_label: '', is_optional: false, notes: '', display_amount: '', deduct_stock: true })
 const emptyStep = (): StepRow => ({ step_title: '', instruction: '', quality_note: '' })
@@ -46,7 +46,7 @@ export default function ManageDrinksPage() {
     const [{ data: d }, { data: i }] = await Promise.all([
       supabase
         .from('recipes')
-        .select('id, name, category, show_on_bar, display_order, internal_notes')
+        .select('id, name, category, show_on_bar, display_order, internal_notes, image_url')
         .eq('recipe_type', 'drink')
         .eq('is_active', true)
         .order('display_order')
@@ -214,6 +214,36 @@ export default function ManageDrinksPage() {
     load()
   }
 
+  const [uploadingId, setUploadingId] = useState<string | null>(null)
+
+  // Shrinks the photo (phones take huge pictures) and saves it to the drink
+  async function uploadPhoto(recipeId: string, file: File) {
+    setUploadingId(recipeId)
+    setMsg('')
+    try {
+      const blob = await shrinkImage(file, 900)
+      const path = `${recipeId}-${Date.now()}.jpg`
+      const { error: upErr } = await supabase.storage
+        .from('drink-photos')
+        .upload(path, blob, { contentType: 'image/jpeg', upsert: true })
+      if (upErr) throw upErr
+      const { data } = supabase.storage.from('drink-photos').getPublicUrl(path)
+      const { error } = await supabase.from('recipes').update({ image_url: data.publicUrl }).eq('id', recipeId)
+      if (error) throw error
+      setMsg('Photo saved.')
+      load()
+    } catch (e: any) {
+      setMsg(e?.message || 'Could not upload the photo.')
+    } finally {
+      setUploadingId(null)
+    }
+  }
+
+  async function removePhoto(recipeId: string) {
+    await supabase.from('recipes').update({ image_url: null }).eq('id', recipeId)
+    load()
+  }
+
   async function toggleBar(d: DrinkSummary) {
     await supabase.from('recipes').update({ show_on_bar: !d.show_on_bar }).eq('id', d.id)
     load()
@@ -259,8 +289,8 @@ export default function ManageDrinksPage() {
             </Link>
             <h1 className="mt-1 text-3xl font-semibold text-[#2a1a1a]">Edit drinks</h1>
             <p className="text-sm text-[#6b5a52]">
-              Ingredients here are what gets taken off stock when a barista presses “Made it”. Set an ingredient to a
-              size (e.g. 16oz) when the amount changes by size; leave it on “All sizes” when it doesn’t (e.g. espresso).
+              This is what baristas see on the Bar screen. Set an ingredient to a size (e.g. Large 16oz) when the amount
+              changes by size; leave it on “All sizes” when it doesn’t (e.g. espresso). Tap 📷 to add a photo.
             </p>
           </div>
           <button
@@ -386,24 +416,12 @@ export default function ManageDrinksPage() {
                       value={ing.display_amount}
                       onChange={(e) => setIng(i, { display_amount: e.target.value })}
                     />
-                    <label className="col-span-4 flex items-center gap-2 text-xs md:col-span-6">
-                      <input
-                        type="checkbox"
-                        checked={ing.deduct_stock}
-                        onChange={(e) => setIng(i, { deduct_stock: e.target.checked })}
-                      />
-                      Take off stock when made
-                    </label>
                   </div>
                 )
               })}
               <button onClick={() => setIngs((r) => [...r, emptyIng()])} className="rounded-xl border border-[#620b0b] px-3 py-2 text-sm font-semibold text-[#620b0b]">
                 + Ingredient
               </button>
-              <p className="text-xs text-[#6b5a52]">
-                Tip: add cups and lids too (e.g. “12 oz paper cups — 1 pc — 12oz only”). If cups are counted in sleeves/bags, set
-                the package size on that stock item (e.g. 25 pc per bag) and the app works out the rest.
-              </p>
             </div>
 
             <h3 className="mt-6 font-semibold">Steps</h3>
@@ -455,8 +473,13 @@ export default function ManageDrinksPage() {
               <button onClick={() => setEditingId(null)} className="rounded-xl border border-[#d9cbbd] px-6 py-3">
                 Cancel
               </button>
+              {editingId !== 'new' && drinks.find((d) => d.id === editingId)?.image_url && (
+                <button onClick={() => removePhoto(editingId)} className="ml-auto rounded-xl px-4 py-3 text-sm underline">
+                  Remove photo
+                </button>
+              )}
               {editingId !== 'new' && (
-                <button onClick={archive} className="ml-auto rounded-xl px-4 py-3 text-sm text-red-700 underline">
+                <button onClick={archive} className="rounded-xl px-4 py-3 text-sm text-red-700 underline">
                   Remove drink
                 </button>
               )}
@@ -468,6 +491,7 @@ export default function ManageDrinksPage() {
           <table className="w-full text-left text-sm">
             <thead className="bg-[#faf7f2] text-[#6b5a52]">
               <tr>
+                <th className="px-4 py-3">Photo</th>
                 <th className="px-4 py-3">Drink</th>
                 <th className="px-4 py-3">Category</th>
                 <th className="px-4 py-3">On bar</th>
@@ -477,6 +501,29 @@ export default function ManageDrinksPage() {
             <tbody>
               {drinks.map((d) => (
                 <tr key={d.id} className="border-t border-[#f1e9df]">
+                  <td className="px-4 py-2">
+                    <label className="relative block h-16 w-16 cursor-pointer overflow-hidden rounded-xl bg-[#f1e9df]">
+                      {d.image_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={d.image_url} alt={d.name} className="h-full w-full object-cover" />
+                      ) : (
+                        <span className="flex h-full w-full items-center justify-center text-2xl">📷</span>
+                      )}
+                      {uploadingId === d.id && (
+                        <span className="absolute inset-0 flex items-center justify-center bg-white/70 text-xs font-bold">…</span>
+                      )}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0]
+                          if (f) uploadPhoto(d.id, f)
+                          e.target.value = ''
+                        }}
+                      />
+                    </label>
+                  </td>
                   <td className="px-4 py-3 font-semibold">
                     {d.name}
                     {d.internal_notes?.startsWith('STARTER DRAFT') && (
@@ -505,7 +552,7 @@ export default function ManageDrinksPage() {
               ))}
               {drinks.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="px-4 py-6 text-center text-[#6b5a52]">
+                  <td colSpan={5} className="px-4 py-6 text-center text-[#6b5a52]">
                     No drinks yet.
                   </td>
                 </tr>
@@ -524,4 +571,22 @@ function defaultUnit(stockUnit?: string) {
   if (u === 'l') return 'ml'
   if (['bag', 'box', 'sleeve', 'case', 'carton'].includes(u)) return 'pc'
   return stockUnit || ''
+}
+
+function shrinkImage(file: File, maxSide: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    const url = URL.createObjectURL(file)
+    img.onload = () => {
+      const scale = Math.min(1, maxSide / Math.max(img.width, img.height))
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.round(img.width * scale)
+      canvas.height = Math.round(img.height * scale)
+      canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height)
+      URL.revokeObjectURL(url)
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Could not read the photo'))), 'image/jpeg', 0.85)
+    }
+    img.onerror = () => reject(new Error('That file is not a photo we can read'))
+    img.src = url
+  })
 }
