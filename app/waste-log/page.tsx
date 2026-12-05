@@ -1,5 +1,6 @@
 "use client";
 
+import StaffNav from '@/components/StaffNav'
 import { useEffect, useState } from "react";
 import { createClient } from "@/utils/supabase/client";
 
@@ -109,6 +110,7 @@ export default function WasteLogPage() {
 
   return (
     <main className="min-h-screen bg-[#f8f5f0] p-6 text-[#2f241f]">
+      <div className="mx-auto max-w-7xl"><StaffNav /></div>
       <div className="mx-auto max-w-xl rounded-3xl bg-white p-6 shadow-sm">
         <h1 className="text-2xl font-bold">Log Waste</h1>
 

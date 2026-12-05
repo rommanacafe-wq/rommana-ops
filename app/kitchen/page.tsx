@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import Link from 'next/link'
 import { createClient } from '@/utils/supabase/client'
 import StaffNav from '@/components/StaffNav'
 import { useStaff } from '@/lib/useStaff'
@@ -81,16 +80,6 @@ export default function KitchenPage() {
           <div>
             <h1 className="text-3xl font-semibold text-[#2a1a1a]">Kitchen recipes</h1>
             <p className="text-sm text-[#6b5a52]">Tap a recipe. Use ×½, ×2… to scale the amounts for the batch you’re making.</p>
-          </div>
-          <div className="flex gap-2">
-            <Link href="/production" className="rounded-xl bg-[#620b0b] px-4 py-2 text-sm font-bold text-white">
-              Log a batch
-            </Link>
-            {isManager && (
-              <Link href="/recipes" className="rounded-xl border border-[#620b0b] px-4 py-2 text-sm font-bold text-[#620b0b]">
-                Edit recipes
-              </Link>
-            )}
           </div>
         </div>
         <input

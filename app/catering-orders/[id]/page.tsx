@@ -1,5 +1,6 @@
 'use client'
 
+import StaffNav from '@/components/StaffNav'
 import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
@@ -80,6 +81,7 @@ export default function OrderDetailsPage() {
 
   return (
     <main className="min-h-screen bg-[#f7f1e8] p-8">
+      <div className="mx-auto max-w-7xl"><StaffNav /></div>
       <div className="mx-auto max-w-5xl">
 
         {/* Header */}

@@ -93,8 +93,8 @@ export default function StockCountPage() {
     const l: Record<string, Levels> = {}
     items.forEach((i) => {
       l[i.id] = {
-        par: String(Number(i.par_level) || ''),
-        reorder: String(Number(i.reorder_level) || ''),
+        par: String(Number(i.par_level ?? 0)),
+        reorder: String(Number(i.reorder_level ?? 0)),
         location: i.storage_location ?? '',
       }
     })
@@ -109,8 +109,8 @@ export default function StockCountPage() {
       const l = levels[i.id]
       return (
         l &&
-        (Number(l.par || 0) !== Number(i.par_level) ||
-          Number(l.reorder || 0) !== Number(i.reorder_level) ||
+        (toNum(l.par) !== Number(i.par_level ?? 0) ||
+          toNum(l.reorder) !== Number(i.reorder_level ?? 0) ||
           (l.location.trim() || null) !== (i.storage_location || null))
       )
     })
@@ -118,7 +118,7 @@ export default function StockCountPage() {
       const l = levels[i.id]
       const { error } = await supabase
         .from('inventory_items')
-        .update({ par_level: Number(l.par || 0), reorder_level: Number(l.reorder || 0), storage_location: l.location.trim() || null })
+        .update({ par_level: toNum(l.par), reorder_level: toNum(l.reorder), storage_location: l.location.trim() || null })
         .eq('id', i.id)
       if (error) {
         setSaving(false)
@@ -189,7 +189,8 @@ export default function StockCountPage() {
 
         {isManager && noLevels > 0 && !editLevels && (
           <div className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-            {noLevels} items have no reorder level, so the app can’t tell you when they’re low.{' '}
+            {noLevels} items have a reorder level of 0, so they’ll never show as low. That’s fine for things you don’t
+            track (like water) — set a number for everything you order.{' '}
             <button onClick={startEditLevels} className="font-bold underline">
               Set levels now
             </button>
@@ -263,7 +264,7 @@ export default function StockCountPage() {
 
             {editLevels && (
               <p className="mb-3 rounded-xl bg-white p-3 text-xs text-[#6b5a52]">
-                <b>Reorder at</b> = when stock drops to this, it shows on “Need to order”. <b>Full</b> = how much you want after an
+                <b>Reorder at</b> = when stock drops to this (0 = don’t flag this item), it shows on “Need to order”. <b>Full</b> = how much you want after an
                 order arrives (the app suggests ordering the difference). <b>Kept in</b> = e.g. “Bar fridge”, “Back shelf” so the
                 count can be done shelf by shelf. All numbers are in the item’s own unit.
               </p>
@@ -295,6 +296,7 @@ export default function StockCountPage() {
                               <input
                                 className={`${input} block w-20`}
                                 inputMode="decimal"
+                                onFocus={(e) => e.target.select()}
                                 value={levels[i.id]?.reorder ?? ''}
                                 onChange={(e) => setLevels((l) => ({ ...l, [i.id]: { ...l[i.id], reorder: e.target.value } }))}
                               />
@@ -304,6 +306,7 @@ export default function StockCountPage() {
                               <input
                                 className={`${input} block w-20`}
                                 inputMode="decimal"
+                                onFocus={(e) => e.target.select()}
                                 value={levels[i.id]?.par ?? ''}
                                 onChange={(e) => setLevels((l) => ({ ...l, [i.id]: { ...l[i.id], par: e.target.value } }))}
                               />
@@ -350,4 +353,10 @@ export default function StockCountPage() {
       )}
     </main>
   )
+}
+
+// Blank or invalid input counts as 0.
+function toNum(v: string) {
+  const n = Number(String(v ?? '').trim())
+  return Number.isFinite(n) && n >= 0 ? n : 0
 }
