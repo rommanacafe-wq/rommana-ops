@@ -1,5 +1,6 @@
 "use client";
 
+import StaffNav from '@/components/StaffNav'
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/utils/supabase/client";
@@ -73,6 +74,7 @@ export default function OpsPage() {
 
   return (
     <main className="min-h-screen bg-[#f8f5f0] px-4 py-6 text-[#2f241f]">
+      <div className="mx-auto max-w-7xl"><StaffNav /></div>
       <div className="mx-auto max-w-5xl">
         <section className="mb-8 rounded-3xl bg-[#620b0b] p-6 text-white shadow-sm">
   <div className="flex items-start justify-between gap-4">

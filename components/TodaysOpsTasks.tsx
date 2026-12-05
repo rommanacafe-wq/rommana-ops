@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/utils/supabase/client";
+import { periodStart } from "@/lib/ops";
 
 type Sop = {
   id: string;
@@ -25,14 +26,13 @@ export default function TodaysOpsTasks() {
 
   useEffect(() => {
     async function load() {
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
+      const todayStart = periodStart("weekly");
 
       const { data: sopData } = await supabase
         .from("sops")
         .select("id, title, frequency, estimated_time_minutes")
         .eq("is_active", true)
-        .in("frequency", ["daily", "as_needed"])
+        .in("frequency", ["daily", "weekly"])
         .order("created_at", { ascending: true });
 
       const { data: logData } = await supabase
@@ -49,7 +49,11 @@ export default function TodaysOpsTasks() {
   }, []);
 
   function isCompleted(sopId: string) {
-    return logs.some((log) => log.sop_id === sopId);
+    const sop = sops.find((s) => s.id === sopId);
+    const start = periodStart(sop?.frequency).getTime();
+    return logs.some(
+      (log) => log.sop_id === sopId && new Date(log.completed_at).getTime() >= start
+    );
   }
 
   const completedCount = sops.filter((s) => isCompleted(s.id)).length;
@@ -69,7 +73,7 @@ export default function TodaysOpsTasks() {
         </div>
 
         <Link
-          href="/ops"
+          href="/shift"
           className="rounded-xl bg-[#620b0b] px-4 py-2 text-sm font-bold text-white"
         >
           View All

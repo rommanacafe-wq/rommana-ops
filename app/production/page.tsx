@@ -1,5 +1,6 @@
 'use client'
 
+import StaffNav from '@/components/StaffNav'
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/utils/supabase/client'
@@ -89,6 +90,10 @@ export default function ProductionPage() {
 
   if (
     normalized === 'piece' ||
+    normalized === 'pieces' ||
+    normalized === 'pc' ||
+    normalized === 'pcs' ||
+    normalized === 'each' ||
     normalized === 'bag' ||
     normalized === 'box' ||
     normalized === 'tray' ||
@@ -140,7 +145,12 @@ export default function ProductionPage() {
   function getUsableInventoryQuantity(item: RecipeIngredient['inventory_items']) {
     if (!item) return { quantity: 0, unit: '' }
 
-    if (item.package_size && item.package_size_unit) {
+    // Stock is stored in the item's own unit. Only when the item is counted in
+    // containers (bag/box/sleeve...) do we convert to what's inside the package.
+    const containerUnits = ['bag', 'bags', 'box', 'boxes', 'carton', 'case', 'sleeve', 'pack', 'tub', 'jar', 'bottle', 'can', 'tray', 'roll', 'batch']
+    const isContainer = containerUnits.includes((item.unit || '').trim().toLowerCase())
+
+    if (isContainer && item.package_size && item.package_size_unit) {
       return {
         quantity: Number(item.current_quantity) * Number(item.package_size),
         unit: item.package_size_unit,
@@ -361,9 +371,13 @@ export default function ProductionPage() {
       return
     }
 
-    if (hasInsufficientStock) {
-      setMessage('Not enough stock or unit mismatch for one or more ingredients.')
-      setSuccessMessage('')
+    if (
+      hasInsufficientStock &&
+      !window.confirm(
+        'Stock on record looks too low (or a unit does not match) for some ingredients. ' +
+          'Produce anyway? Do a stock count afterwards so the numbers are right.'
+      )
+    ) {
       return
     }
 
@@ -397,7 +411,11 @@ export default function ProductionPage() {
         return
       }
 
-      setSuccessMessage(result.message || 'Batch created successfully.')
+      setSuccessMessage(
+        result.warnings?.length
+          ? `Batch saved. Check: ${result.warnings.map((w: any) => `${w.item}: ${w.note}`).join('; ')}`
+          : 'Batch saved and stock updated.'
+      )
       setProductionNotes('')
       await loadRecipeDetails(selectedRecipe.id)
     } finally {
@@ -407,6 +425,7 @@ export default function ProductionPage() {
 
   return (
     <main className="min-h-screen bg-[#f7f1e8] p-8">
+      <div className="mx-auto max-w-7xl"><StaffNav /></div>
       <div className="mx-auto max-w-7xl">
         <div className="mb-6">
           <p className="mb-2 text-sm uppercase tracking-[0.2em] text-[#620b0b]">
@@ -462,8 +481,7 @@ export default function ProductionPage() {
                   submitting ||
                   !selectedRecipe ||
                   loadingRecipeDetails ||
-                  previewRows.length === 0 ||
-                  hasInsufficientStock
+                  previewRows.length === 0
                 }
                 className="w-full rounded-2xl bg-[#620b0b] px-5 py-3 text-white disabled:opacity-60"
               >

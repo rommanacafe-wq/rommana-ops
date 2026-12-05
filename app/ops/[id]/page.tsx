@@ -3,6 +3,7 @@
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/utils/supabase/client";
+import { periodLabel, periodStart } from "@/lib/ops";
 
 type Sop = {
   id: string;
@@ -47,8 +48,12 @@ export default function SopDetailPage({
 
   useEffect(() => {
     async function loadSop() {
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
+      const { data: freqRow } = await supabase
+        .from("sops")
+        .select("frequency")
+        .eq("id", id)
+        .single();
+      const todayStart = periodStart(freqRow?.frequency);
 
       const { data: userData } = await supabase.auth.getUser();
 
@@ -104,7 +109,7 @@ export default function SopDetailPage({
 
   async function handleComplete() {
     if (completedToday) {
-      alert("This SOP has already been completed today.");
+      alert(`This checklist has already been completed ${periodLabel(sop?.frequency)}.`);
       return;
     }
 
@@ -120,8 +125,7 @@ export default function SopDetailPage({
       return;
     }
 
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
+    const todayStart = periodStart(sop?.frequency);
 
     const { data: existingLog, error: checkError } = await supabase
       .from("sop_logs")
@@ -139,7 +143,7 @@ export default function SopDetailPage({
     if (existingLog && existingLog.length > 0) {
       setCompletedToday(true);
       setCompletionTime(existingLog[0].completed_at);
-      alert("This SOP has already been completed today.");
+      alert(`This checklist has already been completed ${periodLabel(sop?.frequency)}.`);
       setSaving(false);
       return;
     }
@@ -292,7 +296,7 @@ export default function SopDetailPage({
             disabled={completedToday}
             placeholder={
               completedToday
-                ? "This SOP has already been completed today."
+                ? `Already completed ${periodLabel(sop?.frequency)}.`
                 : "Add any notes for the manager..."
             }
             className="mt-4 min-h-28 w-full rounded-2xl border border-[#eee6df] bg-[#fffdf9] p-4 outline-none disabled:opacity-60"

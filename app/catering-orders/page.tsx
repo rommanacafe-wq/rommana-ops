@@ -1,5 +1,6 @@
 'use client'
 
+import StaffNav from '@/components/StaffNav'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/utils/supabase/client'
@@ -14,6 +15,8 @@ type Order = {
   fulfillment_type: string | null
   status: string | null
   notes: string | null
+  source: string | null
+  allergy_notes: string | null
 }
 
 const statusOptions = [
@@ -66,7 +69,9 @@ export default function CateringOrdersPage() {
         event_date,
         fulfillment_type,
         status,
-        notes
+        notes,
+        source,
+        allergy_notes
       `)
       .or(`event_date.gte.${now},status.neq.completed`)
       .order('event_date', { ascending: true })
@@ -131,6 +136,7 @@ export default function CateringOrdersPage() {
 
   return (
     <main className="min-h-screen bg-[#f7f1e8] p-8">
+      <div className="mx-auto max-w-7xl"><StaffNav /></div>
       <div className="mx-auto max-w-7xl">
 
         {/* Header */}
@@ -145,7 +151,7 @@ export default function CateringOrdersPage() {
             </h1>
 
             <p className="mt-2 text-sm text-[#6b5a52]">
-              Import catering orders from Square and manage production tracking.
+              Add phone and in-person orders, import Square orders, and track prep.
             </p>
           </div>
 
@@ -157,10 +163,17 @@ export default function CateringOrdersPage() {
               Past Orders
             </Link>
 
+            <Link
+              href="/catering-orders/new"
+              className="rounded-2xl bg-[#620b0b] px-5 py-3 text-sm font-bold text-white"
+            >
+              + New order (phone / in person)
+            </Link>
+
             <button
               onClick={importSquareOrders}
               disabled={importing}
-              className="rounded-2xl bg-[#620b0b] px-5 py-3 text-sm text-white disabled:opacity-60"
+              className="rounded-2xl border border-[#620b0b] bg-white px-5 py-3 text-sm text-[#620b0b] disabled:opacity-60"
             >
               {importing ? 'Importing...' : 'Import Square Orders'}
             </button>
@@ -209,6 +222,12 @@ export default function CateringOrdersPage() {
                       {order.customer_phone || 'No phone'} • {order.customer_email || 'No email'}
                     </div>
 
+                    {order.allergy_notes && (
+                      <div className="mt-2 text-sm font-semibold text-red-700">
+                        ⚠ {order.allergy_notes}
+                      </div>
+                    )}
+
                     {order.notes && (
                       <div className="mt-2 text-sm text-[#6b5a52]">
                         {order.notes}
@@ -251,11 +270,15 @@ export default function CateringOrdersPage() {
                       {order.fulfillment_type || 'pickup'}
                     </div>
 
-                    {order.square_order_id && (
-                      <div className="mt-2 text-xs text-[#6b5a52]">
-                        Square: {order.square_order_id}
-                      </div>
-                    )}
+                    <div className="mt-2 text-xs text-[#6b5a52]">
+                      {order.square_order_id
+                        ? 'Square'
+                        : order.source === 'in_person'
+                          ? 'In person'
+                          : order.source === 'email'
+                            ? 'Email'
+                            : 'Phone'}
+                    </div>
                   </div>
                 </div>
               </Link>

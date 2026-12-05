@@ -18,15 +18,32 @@ export default async function DashboardPage() {
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('first_name, role')
+    .select('first_name, role, is_active')
     .eq('id', user.id)
     .single()
 
   const isAdmin = profile?.role === 'admin'
 
-  const { count: inventoryCount } = await supabase
-    .from('inventory_items')
-    .select('*', { count: 'exact', head: true })
+  // New sign-ups wait for an admin to switch them on (Admin → Profiles).
+  if (!profile?.is_active) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#f7f1e8] p-8">
+        <div className="max-w-md rounded-3xl bg-white p-8 text-center shadow-sm">
+          <p className="text-sm uppercase tracking-[0.2em] text-[#620b0b]">Rommana Ops</p>
+          <h1 className="mt-2 text-2xl font-semibold text-[#2a1a1a]">
+            Salaam{profile?.first_name ? `, ${profile.first_name}` : ''}!
+          </h1>
+          <p className="mt-3 text-[#6b5a52]">
+            Your account is waiting for a manager to approve it. Once it’s switched on, sign in again and
+            you’ll see everything.
+          </p>
+          <div className="mt-6 flex justify-center">
+            <ProfileMenu />
+          </div>
+        </div>
+      </main>
+    )
+  }
 
 
   const now = new Date().toISOString()
@@ -37,20 +54,25 @@ export default async function DashboardPage() {
     .or(`event_date.gte.${now},status.neq.completed`)
     .neq('status', 'cancelled')
 
+  // Only items with a reorder level set can be "low".
   const { data: lowStockItems } = await supabase
     .from('inventory_items')
     .select('id, name, current_quantity, reorder_level, unit')
-    .order('current_quantity', { ascending: true })
-    .limit(5)
+    .eq('is_active', true)
+    .gt('reorder_level', 0)
 
-  const filteredLowStockItems =
-    lowStockItems?.filter(
-      (item) =>
-        Number(item.current_quantity) <= Number(item.reorder_level)
-    ) || []
+  const filteredLowStockItems = (lowStockItems || [])
+    .filter((item) => Number(item.current_quantity) <= Number(item.reorder_level))
+    .sort(
+      (a, b) =>
+        Number(a.current_quantity) / Number(a.reorder_level) -
+        Number(b.current_quantity) / Number(b.reorder_level)
+    )
+    .slice(0, 8)
 
-  const cardClass =
-    'rounded-3xl border border-[#e7ddd1] bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:shadow-md'
+  const bigTile =
+    'flex min-h-[120px] flex-col justify-between rounded-3xl bg-white p-5 shadow-sm ring-1 ring-[#e7ddd1] transition active:scale-[0.98] hover:shadow-md'
+
 
   return (
     <main className="min-h-screen bg-[#f7f1e8] p-8">
@@ -86,87 +108,51 @@ export default async function DashboardPage() {
           </div>
         </div>
 
+        {/* Everything in one place */}
+        <div className="mb-8 grid grid-cols-2 gap-4 md:grid-cols-5">
+          <Link href="/shift" className={bigTile}>
+            <span className="text-3xl">✅</span>
+            <span>
+              <span className="block text-xl font-semibold text-[#2a1a1a]">Shift</span>
+              <span className="text-sm text-[#6b5a52]">Opening, closing, weekly, notes</span>
+            </span>
+          </Link>
+          <Link href="/bar" className={bigTile}>
+            <span className="text-3xl">☕</span>
+            <span>
+              <span className="block text-xl font-semibold text-[#2a1a1a]">Bar</span>
+              <span className="text-sm text-[#6b5a52]">Drink recipes · Made it</span>
+            </span>
+          </Link>
+          <Link href="/kitchen" className={bigTile}>
+            <span className="text-3xl">🥙</span>
+            <span>
+              <span className="block text-xl font-semibold text-[#2a1a1a]">Kitchen</span>
+              <span className="text-sm text-[#6b5a52]">Recipes · log a batch · history</span>
+            </span>
+          </Link>
+          <Link href="/stock-count" className={bigTile}>
+            <span className="text-3xl">📦</span>
+            <span>
+              <span className="block text-xl font-semibold text-[#2a1a1a]">Stock</span>
+              <span className="text-sm text-[#6b5a52]">
+                {filteredLowStockItems.length > 0
+                  ? `${filteredLowStockItems.length} low · count, order, waste`
+                  : 'Count, order, waste, items'}
+              </span>
+            </span>
+          </Link>
+          <Link href="/catering-orders" className={bigTile}>
+            <span className="text-3xl">🧺</span>
+            <span>
+              <span className="block text-xl font-semibold text-[#2a1a1a]">Catering</span>
+              <span className="text-sm text-[#6b5a52]">{cateringCount ?? 0} upcoming / active</span>
+            </span>
+          </Link>
+        </div>
+
         {/* Announcements + SOPs */}
         <DashboardOpsPanel />
-
-        {/* Main Staff Tools */}
-        <div className="mb-4">
-          <h2 className="text-xl font-semibold text-[#2a1a1a]">
-            Staff Tools
-          </h2>
-          <p className="mt-1 text-sm text-[#6b5a52]">
-            Daily tools for inventory, production, catering, and waste tracking.
-          </p>
-        </div>
-
-        <div className="grid gap-4 md:grid-cols-3">
-          <Link href="/inventory" className={cardClass}>
-            <p className="text-sm uppercase tracking-[0.2em] text-[#620b0b]">
-              Inventory
-            </p>
-            <h3 className="mt-3 text-xl font-semibold text-[#2a1a1a]">
-              Inventory
-            </h3>
-            <p className="mt-2 text-3xl font-semibold text-[#620b0b]">
-              {inventoryCount ?? 0}
-            </p>
-            <p className="mt-1 text-sm text-[#6b5a52]">
-              View and manage stock items.
-            </p>
-          </Link>
-
-
-          <Link href="/catering-orders" className={cardClass}>
-            <p className="text-sm uppercase tracking-[0.2em] text-[#620b0b]">
-              Catering
-            </p>
-            <h3 className="mt-3 text-xl font-semibold text-[#2a1a1a]">
-              Catering Orders
-            </h3>
-            <p className="mt-2 text-3xl font-semibold text-[#620b0b]">
-              {cateringCount ?? 0}
-            </p>
-            <p className="mt-1 text-sm text-[#6b5a52]">
-              Upcoming or active catering orders.
-            </p>
-          </Link>
-
-          <Link href="/production" className={cardClass}>
-            <p className="text-sm uppercase tracking-[0.2em] text-[#620b0b]">
-              Production
-            </p>
-            <h3 className="mt-3 text-xl font-semibold text-[#2a1a1a]">
-              Production
-            </h3>
-            <p className="mt-2 text-sm text-[#6b5a52]">
-              Produce recipe batches and deduct ingredients.
-            </p>
-          </Link>
-
-          <Link href="/production-history" className={cardClass}>
-            <p className="text-sm uppercase tracking-[0.2em] text-[#620b0b]">
-              History
-            </p>
-            <h3 className="mt-3 text-xl font-semibold text-[#2a1a1a]">
-              Production History
-            </h3>
-            <p className="mt-2 text-sm text-[#6b5a52]">
-              Review completed batches and staff activity.
-            </p>
-          </Link>
-
-          <Link href="/waste-log" className={cardClass}>
-            <p className="text-sm uppercase tracking-[0.2em] text-[#620b0b]">
-              Waste
-            </p>
-            <h3 className="mt-3 text-xl font-semibold text-[#2a1a1a]">
-              Waste Log
-            </h3>
-            <p className="mt-2 text-sm text-[#6b5a52]">
-              Log wasted items, reasons, and quantities.
-            </p>
-          </Link>
-        </div>
 
         {/* Low Stock */}
         <div className="mt-8 rounded-3xl border border-[#e7ddd1] bg-white p-6 shadow-sm">
@@ -181,16 +167,17 @@ export default async function DashboardPage() {
             </div>
 
             <Link
-              href="/inventory"
+              href="/stock-count"
               className="rounded-xl bg-[#620b0b] px-4 py-2 text-sm font-bold text-white"
             >
-              View Inventory
+              Order list
             </Link>
           </div>
 
           {filteredLowStockItems.length === 0 ? (
             <p className="mt-5 rounded-2xl bg-[#faf7f2] p-4 text-sm text-[#6b5a52]">
-              No low stock items right now.
+              No low stock items right now. (Items only show here once they have a
+              reorder level — set them on the Stock page.)
             </p>
           ) : (
             <div className="mt-5 space-y-3">

@@ -1,5 +1,6 @@
 "use client";
 
+import StaffNav from '@/components/StaffNav'
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/utils/supabase/client";
@@ -162,6 +163,7 @@ export default function WasteDashboardPage() {
 
   return (
     <main className="min-h-screen bg-[#f8f5f0] p-6 text-[#2f241f]">
+      <div className="mx-auto max-w-7xl"><StaffNav /></div>
       <div className="mx-auto max-w-6xl">
         <div className="mb-6 rounded-3xl bg-[#620b0b] p-6 text-white">
           <p className="text-sm uppercase tracking-[0.2em] text-white/70">

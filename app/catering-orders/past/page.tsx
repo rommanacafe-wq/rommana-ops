@@ -1,5 +1,6 @@
 'use client'
 
+import StaffNav from '@/components/StaffNav'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/utils/supabase/client'
@@ -60,6 +61,7 @@ export default function PastCateringOrdersPage() {
 
   return (
     <main className="min-h-screen bg-[#f7f1e8] p-8">
+      <div className="mx-auto max-w-7xl"><StaffNav /></div>
       <div className="mx-auto max-w-7xl">
         <div className="mb-6 flex items-center justify-between gap-4">
           <div>

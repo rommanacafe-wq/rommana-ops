@@ -1,5 +1,6 @@
 'use client'
 
+import StaffNav from '@/components/StaffNav'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/utils/supabase/client'
@@ -726,6 +727,11 @@ export default function RecipesPage() {
     e.preventDefault()
     if (!selectedRecipe) return
 
+    if (selectedRecipe.recipe_type === 'drink' || editRecipeType === 'drink') {
+      setEditMessage('Drinks are edited on Bar → Edit drinks (/bar/manage) so the per-size amounts are kept.')
+      return
+    }
+
     setSavingEdit(true)
     setEditMessage('')
 
@@ -835,6 +841,7 @@ export default function RecipesPage() {
 
   return (
     <main className="min-h-screen bg-[#f7f1e8] p-8">
+      <div className="mx-auto max-w-7xl"><StaffNav /></div>
       <div className="mx-auto max-w-7xl">
         <div className="mb-6">
           <p className="mb-2 text-sm uppercase tracking-[0.2em] text-[#620b0b]">
