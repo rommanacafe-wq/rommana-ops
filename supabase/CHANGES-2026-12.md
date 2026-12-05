@@ -17,3 +17,11 @@ Applied migrations (see Supabase → Database → Migrations):
   trigger that keeps client_* and customer_* columns in sync and fills required fields
   (fixes Square import, which could not save), any active staff can add/update orders
 - new_signups_need_approval — new accounts start inactive until an admin switches them on
+- sop_sections_started_at_handover — sop_tasks.section / help_text, sop_logs.started_at, and a trigger that
+  turns checklist completion notes into shift notes (closing → "handover")
+- load_rommana_checklists_dec2026 — new Opening (21 steps), Closing (30), Bathroom Check, Mid-Shift Reset;
+  old test Opening/Closing lists and old Bathroom Cleaning set inactive (history kept)
+- drink_display_amounts — recipe_ingredients.display_amount (what baristas see, e.g. "2 pumps") and
+  deduct_stock (false = shown but not taken off stock)
+- drink_menu_loader_and_new_items — 13 new stock items for drinks (syrups, lemonade base, tahini, mint, teas…)
+  and the 29-drink menu from Rommana's specs; replaced starter drafts set inactive
