@@ -1,0 +1,15 @@
+# Database changes (Dec 2026) — already applied to the "Rommana App" Supabase project
+
+Applied migrations (see Supabase → Database → Migrations):
+- bar_drinks_stockcount_shiftnotes — recipes.show_on_bar / sizes / bar_notes / display_order,
+  recipe_ingredients.size_label, drink_logs table, make_drink / undo_drink / record_stock_count
+  functions, shift notes readable by all active staff, staff can write production + inventory logs
+- recipe_ingredients_unique_per_size — the same item can appear once per size
+- seed_draft_drinks_and_weekly_checklist — 9 starter drinks (hidden from the bar until checked)
+  and a "Weekly Deep Clean & Stock Check" checklist
+- fix_move_stock_units / move_stock_container_units / production_rpcs — one shared stock
+  function (_move_stock) used by drinks, production and reversals. Stock is always stored in the
+  item's own unit; items counted in bags/boxes use package_size to convert. produce_recipe now also
+  ADDS the finished prep batch (e.g. +20 Manaeesh Dough) to stock.
+- author_names_on_notes_and_sop_logs — first names saved on shift notes and checklist completions
+- lock_down_new_function_grants

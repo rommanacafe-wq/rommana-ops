@@ -37,17 +37,25 @@ export default async function DashboardPage() {
     .or(`event_date.gte.${now},status.neq.completed`)
     .neq('status', 'cancelled')
 
+  // Only items with a reorder level set can be "low".
   const { data: lowStockItems } = await supabase
     .from('inventory_items')
     .select('id, name, current_quantity, reorder_level, unit')
-    .order('current_quantity', { ascending: true })
-    .limit(5)
+    .eq('is_active', true)
+    .gt('reorder_level', 0)
 
-  const filteredLowStockItems =
-    lowStockItems?.filter(
-      (item) =>
-        Number(item.current_quantity) <= Number(item.reorder_level)
-    ) || []
+  const filteredLowStockItems = (lowStockItems || [])
+    .filter((item) => Number(item.current_quantity) <= Number(item.reorder_level))
+    .sort(
+      (a, b) =>
+        Number(a.current_quantity) / Number(a.reorder_level) -
+        Number(b.current_quantity) / Number(b.reorder_level)
+    )
+    .slice(0, 8)
+
+  const bigTile =
+    'flex min-h-[120px] flex-col justify-between rounded-3xl bg-white p-5 shadow-sm ring-1 ring-[#e7ddd1] transition active:scale-[0.98] hover:shadow-md'
+
 
   const cardClass =
     'rounded-3xl border border-[#e7ddd1] bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:shadow-md'
@@ -84,6 +92,42 @@ export default async function DashboardPage() {
               <ProfileMenu />
             </div>
           </div>
+        </div>
+
+        {/* On shift: the four screens staff use all day */}
+        <div className="mb-8 grid grid-cols-2 gap-4 md:grid-cols-4">
+          <Link href="/shift" className={bigTile}>
+            <span className="text-3xl">✅</span>
+            <span>
+              <span className="block text-xl font-semibold text-[#2a1a1a]">Shift</span>
+              <span className="text-sm text-[#6b5a52]">Opening, closing, weekly, notes</span>
+            </span>
+          </Link>
+          <Link href="/bar" className={bigTile}>
+            <span className="text-3xl">☕</span>
+            <span>
+              <span className="block text-xl font-semibold text-[#2a1a1a]">Bar</span>
+              <span className="text-sm text-[#6b5a52]">Drink recipes · Made it</span>
+            </span>
+          </Link>
+          <Link href="/kitchen" className={bigTile}>
+            <span className="text-3xl">🥙</span>
+            <span>
+              <span className="block text-xl font-semibold text-[#2a1a1a]">Kitchen</span>
+              <span className="text-sm text-[#6b5a52]">Back-of-house recipes</span>
+            </span>
+          </Link>
+          <Link href="/stock-count" className={bigTile}>
+            <span className="text-3xl">📦</span>
+            <span>
+              <span className="block text-xl font-semibold text-[#2a1a1a]">Stock</span>
+              <span className="text-sm text-[#6b5a52]">
+                {filteredLowStockItems.length > 0
+                  ? `${filteredLowStockItems.length} low · count & order`
+                  : 'Count & order list'}
+              </span>
+            </span>
+          </Link>
         </div>
 
         {/* Announcements + SOPs */}
@@ -181,16 +225,17 @@ export default async function DashboardPage() {
             </div>
 
             <Link
-              href="/inventory"
+              href="/stock-count"
               className="rounded-xl bg-[#620b0b] px-4 py-2 text-sm font-bold text-white"
             >
-              View Inventory
+              Order list
             </Link>
           </div>
 
           {filteredLowStockItems.length === 0 ? (
             <p className="mt-5 rounded-2xl bg-[#faf7f2] p-4 text-sm text-[#6b5a52]">
-              No low stock items right now.
+              No low stock items right now. (Items only show here once they have a
+              reorder level — set them on the Stock page.)
             </p>
           ) : (
             <div className="mt-5 space-y-3">

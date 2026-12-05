@@ -726,6 +726,11 @@ export default function RecipesPage() {
     e.preventDefault()
     if (!selectedRecipe) return
 
+    if (selectedRecipe.recipe_type === 'drink' || editRecipeType === 'drink') {
+      setEditMessage('Drinks are edited on Bar → Edit drinks (/bar/manage) so the per-size amounts are kept.')
+      return
+    }
+
     setSavingEdit(true)
     setEditMessage('')
 
