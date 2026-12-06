@@ -46,6 +46,7 @@ type Recipe = {
   selling_price: number | null
   internal_notes: string | null
   status: string | null
+  is_active?: boolean | null
   created_at: string
   recipe_ingredients?: RecipeIngredient[]
   recipe_steps?: RecipeStep[]
@@ -82,6 +83,9 @@ const categoryOptions = [
   'Salads',
   'Waffles',
   'Manaeesh',
+  'Cookies',
+  'Croissants',
+  'Kunafa',
 ]
 
 const yieldUnitOptions = [
@@ -147,6 +151,11 @@ export default function RecipesPage() {
   ])
   const [editSteps, setEditSteps] = useState<StepRow[]>([{ instruction: '' }])
   const [activePicker, setActivePicker] = useState<string | null>(null)
+  const [showAdd, setShowAdd] = useState(false)
+  const [listType, setListType] = useState<'menu' | 'prep' | 'drink'>('menu')
+  const [listCat, setListCat] = useState<string | null>(null)
+  const [listSearch, setListSearch] = useState('')
+  const [showHidden, setShowHidden] = useState(false)
 
   async function loadPage() {
     try {
@@ -166,6 +175,7 @@ export default function RecipesPage() {
           selling_price,
           internal_notes,
           status,
+          is_active,
           created_at,
           recipe_ingredients (
             id
@@ -849,10 +859,19 @@ export default function RecipesPage() {
           </p>
           <h1 className="text-3xl font-semibold text-[#2a1a1a]">Recipes</h1>
           <p className="mt-2 text-sm text-[#6b5a52]">
-            Create and save recipes directly in the app.
+            Pick a section, then tap a recipe to edit it.
           </p>
         </div>
 
+        <button
+          type="button"
+          onClick={() => setShowAdd((v) => !v)}
+          className={`mb-4 rounded-2xl px-5 py-3 font-semibold ${showAdd ? 'border border-[#d9cbbd] bg-white' : 'bg-[#620b0b] text-white'}`}
+        >
+          {showAdd ? 'Close new recipe' : '+ New recipe'}
+        </button>
+
+        {showAdd ? (
         <div className="mb-6 rounded-3xl border border-[#e7ddd1] bg-white p-6 shadow-sm">
           <h2 className="mb-4 text-lg font-semibold text-[#2a1a1a]">Add Recipe</h2>
 
@@ -1116,6 +1135,7 @@ export default function RecipesPage() {
             </div>
           ) : null}
         </div>
+        ) : null}
 
         {pageError ? (
           <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -1123,58 +1143,152 @@ export default function RecipesPage() {
           </div>
         ) : null}
 
-        <div className="rounded-3xl border border-[#e7ddd1] bg-white shadow-sm">
-          <div className="border-b border-[#f0e7dc] px-6 py-4">
-            <h2 className="text-lg font-semibold text-[#2a1a1a]">Recipe List</h2>
-          </div>
+        {(() => {
+          const typeOf = (r: Recipe) =>
+            r.recipe_type === 'drink' ? 'drink' : r.recipe_type === 'prep_batch' ? 'prep' : 'menu'
+          const visible = recipes.filter((r) => showHidden || r.is_active !== false)
+          const q = listSearch.trim().toLowerCase()
+          const ofType = visible.filter((r) => typeOf(r) === listType)
+          const counts = {
+            menu: visible.filter((r) => typeOf(r) === 'menu').length,
+            prep: visible.filter((r) => typeOf(r) === 'prep').length,
+            drink: visible.filter((r) => typeOf(r) === 'drink').length,
+          }
+          const cats = ofType.reduce<Record<string, Recipe[]>>((acc, r) => {
+            ;(acc[r.category || 'No category'] ||= []).push(r)
+            return acc
+          }, {})
+          const catNames = Object.keys(cats).sort()
+          const list = q
+            ? visible.filter((r) => r.name.toLowerCase().includes(q) || (r.category || '').toLowerCase().includes(q))
+            : listCat
+              ? (cats[listCat] ?? [])
+              : []
+          const typeLabel = (t: string) => recipeTypes.find((x) => x.value === t)?.label ?? t
 
-          <table className="w-full border-collapse">
-            <thead>
-              <tr className="bg-[#faf7f2] text-left text-sm text-[#6b5a52]">
-                <th className="px-6 py-4 font-medium">Name</th>
-                <th className="px-6 py-4 font-medium">Type</th>
-                <th className="px-6 py-4 font-medium">Category</th>
-                <th className="px-6 py-4 font-medium">Yield</th>
-                <th className="px-6 py-4 font-medium">Status</th>
-                <th className="px-6 py-4 font-medium">Ingredients</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={6} className="px-6 py-8 text-center text-sm text-[#6b5a52]">
-                    Loading recipes...
-                  </td>
-                </tr>
-              ) : recipes.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-6 py-8 text-center text-sm text-[#6b5a52]">
-                    No recipes saved yet.
-                  </td>
-                </tr>
-              ) : (
-                recipes.map((recipe) => (
-                  <tr
-                    key={recipe.id}
-                    className="cursor-pointer border-t border-[#f0e7dc] hover:bg-[#faf7f2]"
-                    onClick={() => openRecipe(recipe.id)}
+          return (
+            <div className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
+              <div className="mb-4 flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    ['menu', '🍽️ Menu items & desserts'],
+                    ['prep', '🥣 Prep batches'],
+                    ['drink', '☕ Drinks'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => {
+                      setListType(k)
+                      setListCat(null)
+                      setListSearch('')
+                    }}
+                    className={`rounded-full px-4 py-2 text-sm font-semibold ${
+                      listType === k && !q ? 'bg-[#620b0b] text-white' : 'bg-[#faf7f2] text-[#2a1a1a]'
+                    }`}
                   >
-                    <td className="px-6 py-4 text-[#2a1a1a]">{recipe.name}</td>
-                    <td className="px-6 py-4 text-[#6b5a52]">{recipe.recipe_type}</td>
-                    <td className="px-6 py-4 text-[#6b5a52]">{recipe.category || '—'}</td>
-                    <td className="px-6 py-4 text-[#6b5a52]">
-                      {recipe.yield_quantity} {recipe.yield_unit}
-                    </td>
-                    <td className="px-6 py-4 text-[#6b5a52]">{recipe.status || 'draft'}</td>
-                    <td className="px-6 py-4 text-[#6b5a52]">
-                      {recipe.recipe_ingredients?.length || 0}
-                    </td>
-                  </tr>
-                ))
+                    {label} <span className="opacity-70">({counts[k]})</span>
+                  </button>
+                ))}
+                <input
+                  value={listSearch}
+                  onChange={(e) => setListSearch(e.target.value)}
+                  placeholder="Search all recipes…"
+                  className="ml-auto min-w-[200px] rounded-2xl border border-[#d9cbbd] px-4 py-2 outline-none focus:border-[#620b0b]"
+                />
+                <label className="flex items-center gap-1 text-sm text-[#6b5a52]">
+                  <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
+                  Show hidden
+                </label>
+              </div>
+
+              {listType === 'drink' && !q ? (
+                <p className="mb-4 rounded-2xl bg-[#faf7f2] px-4 py-3 text-sm text-[#6b5a52]">
+                  Drinks are edited in{' '}
+                  <Link href="/bar/manage" className="font-semibold text-[#620b0b] underline">
+                    Bar → Edit drinks
+                  </Link>{' '}
+                  so the amounts for each size are kept. Tapping a drink below takes you there.
+                </p>
+              ) : null}
+
+              {loading ? (
+                <p className="py-6 text-center text-sm text-[#6b5a52]">Loading recipes...</p>
+              ) : !q && !listCat ? (
+                catNames.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-[#6b5a52]">No recipes here yet.</p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                    {catNames.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setListCat(c)}
+                        className="rounded-2xl border border-[#e7ddd1] bg-[#faf7f2] p-4 text-left hover:border-[#620b0b]"
+                      >
+                        <p className="text-lg font-semibold text-[#2a1a1a]">{c}</p>
+                        <p className="text-sm text-[#6b5a52]">
+                          {cats[c].length} recipe{cats[c].length === 1 ? '' : 's'}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )
+              ) : (
+                <>
+                  {!q ? (
+                    <div className="mb-3 flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setListCat(null)}
+                        className="rounded-xl border border-[#d9cbbd] px-3 py-2 text-sm"
+                      >
+                        ← All sections
+                      </button>
+                      <h2 className="text-lg font-semibold text-[#2a1a1a]">{listCat}</h2>
+                    </div>
+                  ) : (
+                    <p className="mb-3 text-sm text-[#6b5a52]">
+                      {list.length} match{list.length === 1 ? '' : 'es'} for “{listSearch.trim()}”
+                    </p>
+                  )}
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {list.map((recipe) => {
+                      const isDrink = recipe.recipe_type === 'drink'
+                      const body = (
+                        <>
+                          <p className="font-semibold text-[#2a1a1a]">
+                            {recipe.name}
+                            {recipe.is_active === false ? (
+                              <span className="ml-2 rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-bold text-gray-700">HIDDEN</span>
+                            ) : null}
+                          </p>
+                          <p className="text-xs text-[#6b5a52]">
+                            {q ? `${typeLabel(recipe.recipe_type)} · ${recipe.category || 'No category'} · ` : ''}
+                            makes {recipe.yield_quantity} {recipe.yield_unit} · {recipe.recipe_ingredients?.length || 0} ingredients
+                            {recipe.status ? ` · ${recipe.status}` : ''}
+                          </p>
+                        </>
+                      )
+                      const cls = 'block rounded-2xl border border-[#e7ddd1] px-4 py-3 text-left hover:border-[#620b0b] hover:bg-[#faf7f2]'
+                      return isDrink ? (
+                        <Link key={recipe.id} href="/bar/manage" className={cls}>
+                          {body}
+                        </Link>
+                      ) : (
+                        <button key={recipe.id} type="button" onClick={() => openRecipe(recipe.id)} className={cls}>
+                          {body}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {list.length === 0 ? <p className="py-4 text-sm text-[#6b5a52]">Nothing found.</p> : null}
+                </>
               )}
-            </tbody>
-          </table>
-        </div>
+            </div>
+          )
+        })()}
 
         <div className="mt-6">
           <Link href="/dashboard" className="text-sm text-[#620b0b] underline">
