@@ -14,6 +14,7 @@ type InventoryItem = {
   id: string
   name: string
   category: string
+  stock_group: string | null
   current_quantity: number
   unit: string
   reorder_level: number
@@ -108,6 +109,7 @@ export default function InventoryPage() {
   const [searchTerm, setSearchTerm] = useState('')
   const [supplierFilter, setSupplierFilter] = useState('all')
   const [categoryFilter, setCategoryFilter] = useState('all')
+  const [sectionFilter, setSectionFilter] = useState('all')
   const [lowStockOnly, setLowStockOnly] = useState(false)
 
   const [sortKey, setSortKey] = useState<SortKey>('name')
@@ -143,6 +145,7 @@ export default function InventoryPage() {
           id,
           name,
           category,
+          stock_group,
           current_quantity,
           unit,
           reorder_level,
@@ -209,7 +212,7 @@ export default function InventoryPage() {
 
   useEffect(() => {
     setCurrentPage(1)
-  }, [searchTerm, supplierFilter, categoryFilter, lowStockOnly, sortKey, sortDirection, pageSize])
+  }, [searchTerm, supplierFilter, categoryFilter, sectionFilter, lowStockOnly, sortKey, sortDirection, pageSize])
 
   async function handleAddItem(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -401,6 +404,10 @@ export default function InventoryPage() {
       filtered = filtered.filter((item) => item.category === categoryFilter)
     }
 
+    if (sectionFilter !== 'all') {
+      filtered = filtered.filter((item) => (item.stock_group || 'Not sorted yet') === sectionFilter)
+    }
+
     if (lowStockOnly) {
       filtered = filtered.filter(
         (item) => Number(item.current_quantity) <= Number(item.reorder_level)
@@ -427,7 +434,7 @@ export default function InventoryPage() {
     })
 
     return filtered
-  }, [items, searchTerm, supplierFilter, categoryFilter, lowStockOnly, sortKey, sortDirection])
+  }, [items, searchTerm, supplierFilter, categoryFilter, sectionFilter, lowStockOnly, sortKey, sortDirection])
 
   const totalPages = Math.max(1, Math.ceil(filteredAndSortedItems.length / pageSize))
   const safeCurrentPage = Math.min(currentPage, totalPages)
@@ -609,6 +616,21 @@ export default function InventoryPage() {
                 Category: {cat}
               </option>
             ))}
+          </select>
+
+          <select
+            value={sectionFilter}
+            onChange={(e) => setSectionFilter(e.target.value)}
+            className="rounded-2xl border border-[#d9cbbd] bg-white px-4 py-2"
+          >
+            <option value="all">Section: all</option>
+            {Array.from(new Set(items.map((i) => i.stock_group || 'Not sorted yet')))
+              .sort()
+              .map((sct) => (
+                <option key={sct} value={sct}>
+                  Section: {sct}
+                </option>
+              ))}
           </select>
 
           <button

@@ -16,23 +16,39 @@ type Item = {
   reorder_level: number
   storage_location: string | null
   container_id: string | null
+  stock_group: string | null
   suppliers: { name: string } | null
 }
 
-type Levels = { par: string; reorder: string; location: string; container: string }
+type Levels = { par: string; reorder: string; location: string; container: string; section: string }
 type Container = { id: string; name: string; empty_weight_g: number }
 type Weigh = { scale: string; tubs: string; container: string }
 
 // Items counted by weight can be weighed in their tub; the tub's weight is taken off.
 const isWeight = (unit: string) => ['g', 'kg'].includes((unit || '').trim().toLowerCase())
 
-const categoryLabels: Record<string, string> = {
-  'raw ingredient': 'Ingredients',
-  prep_batch: 'Prep (made in house)',
-  syrups: 'Syrups & sauces',
-  'packaging supply': 'Packaging',
-  'retail service item': 'Cups, lids & counter',
-  'cleaning supply': 'Cleaning',
+// Order of sections on the Stock page (roughly bar → kitchen → supplies)
+const SECTIONS = [
+  'Coffee & Tea',
+  'Syrups & Sauces',
+  'Dairy & Eggs',
+  'Drinks & Cans',
+  'Produce',
+  'Meat',
+  'Prep (made in house)',
+  'Frozen & Bought-in Bakery',
+  'Baking & Dry Goods',
+  'Spices, Nuts & Seeds',
+  'Oils, Spreads & Jars',
+  'Cups & Lids',
+  'Counter Supplies',
+  'Takeout & Wrapping',
+  'Cleaning & Paper',
+]
+const UNSORTED = 'Not sorted yet'
+const sectionRank = (g: string) => {
+  const i = SECTIONS.indexOf(g)
+  return i === -1 ? 999 : i
 }
 
 export default function StockCountPage() {
@@ -45,7 +61,9 @@ export default function StockCountPage() {
   const [containers, setContainers] = useState<Container[]>([])
   const [weigh, setWeigh] = useState<Record<string, Weigh>>({})
   const [newBox, setNewBox] = useState({ name: '', weight: '' })
-  const [groupBy, setGroupBy] = useState<'location' | 'category'>('category')
+  const [groupBy, setGroupBy] = useState<'section' | 'location'>('section')
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const [lowOnly, setLowOnly] = useState(false)
   const [search, setSearch] = useState('')
   const [counts, setCounts] = useState<Record<string, string>>({})
   const [editLevels, setEditLevels] = useState(false)
@@ -56,12 +74,12 @@ export default function StockCountPage() {
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from('inventory_items')
-      .select('id, name, category, unit, current_quantity, par_level, reorder_level, storage_location, container_id, suppliers(name)')
+      .select('id, name, category, unit, current_quantity, par_level, reorder_level, storage_location, container_id, stock_group, suppliers(name)')
       .eq('is_active', true)
       .order('name')
     if (error) setMsg(error.message)
     const rows = ((data as any[]) ?? [])
-      .filter((r) => r.name !== 'Water')
+      .filter((r) => r.name !== 'Water' && r.stock_group !== 'Not counted')
       .map((r) => ({ ...r, suppliers: Array.isArray(r.suppliers) ? r.suppliers[0] ?? null : r.suppliers }))
     setItems(rows)
     // items with a container start in "weigh in tub" mode
@@ -88,13 +106,20 @@ export default function StockCountPage() {
   const isLow = (i: Item) => Number(i.reorder_level) > 0 && Number(i.current_quantity) <= Number(i.reorder_level)
   const noLevels = items.filter((i) => !Number(i.reorder_level)).length
 
-  const filtered = items.filter((i) => i.name.toLowerCase().includes(search.trim().toLowerCase()))
+  const searching = search.trim() !== ''
+  const filtered = items.filter(
+    (i) => i.name.toLowerCase().includes(search.trim().toLowerCase()) && (!lowOnly || isLow(i))
+  )
   const groups = filtered.reduce<Record<string, Item[]>>((acc, i) => {
-    const key =
-      groupBy === 'location' ? i.storage_location?.trim() || 'No location set' : categoryLabels[i.category] || i.category
+    const key = groupBy === 'location' ? i.storage_location?.trim() || 'No location set' : i.stock_group || UNSORTED
     ;(acc[key] ||= []).push(i)
     return acc
   }, {})
+  const groupNames = Object.keys(groups).sort((a, b) =>
+    groupBy === 'section' ? sectionRank(a) - sectionRank(b) || a.localeCompare(b) : a.localeCompare(b)
+  )
+  // Sections start closed so the page is short; searching or "low only" opens everything that matches
+  const isOpen = (g: string) => searching || lowOnly || !!open[g]
 
   const boxFor = (id: string | null | undefined) => containers.find((c) => c.id === id)
 
@@ -147,6 +172,7 @@ export default function StockCountPage() {
         reorder: String(Number(i.reorder_level ?? 0)),
         location: i.storage_location ?? '',
         container: i.container_id ?? '',
+        section: i.stock_group ?? '',
       }
     })
     setLevels(l)
@@ -163,7 +189,8 @@ export default function StockCountPage() {
         (toNum(l.par) !== Number(i.par_level ?? 0) ||
           toNum(l.reorder) !== Number(i.reorder_level ?? 0) ||
           (l.location.trim() || null) !== (i.storage_location || null) ||
-          (l.container || null) !== (i.container_id || null))
+          (l.container || null) !== (i.container_id || null) ||
+          (l.section || null) !== (i.stock_group || null))
       )
     })
     for (const i of changed) {
@@ -175,6 +202,7 @@ export default function StockCountPage() {
           reorder_level: toNum(l.reorder),
           storage_location: l.location.trim() || null,
           container_id: l.container || null,
+          stock_group: l.section || null,
         })
         .eq('id', i.id)
       if (error) {
@@ -399,9 +427,26 @@ export default function StockCountPage() {
             <div className="mb-4 flex flex-wrap items-center gap-2">
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Find an item…" className={`${input} flex-1`} />
               <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as any)} className={input}>
-                <option value="category">Group by type</option>
-                <option value="location">Group by where it’s kept</option>
+                <option value="section">By section</option>
+                <option value="location">By where it’s kept</option>
               </select>
+              <button
+                onClick={() => setLowOnly((v) => !v)}
+                className={`rounded-xl px-4 py-2 font-semibold ${lowOnly ? 'bg-red-600 text-white' : 'border border-[#d9cbbd] bg-white'}`}
+              >
+                Low only
+              </button>
+              {!searching && !lowOnly && (
+                <button
+                  onClick={() => {
+                    const anyOpen = groupNames.some((g) => open[g])
+                    setOpen(anyOpen ? {} : Object.fromEntries(groupNames.map((g) => [g, true])))
+                  }}
+                  className="rounded-xl border border-[#d9cbbd] bg-white px-4 py-2"
+                >
+                  {groupNames.some((g) => open[g]) ? 'Close all' : 'Open all'}
+                </button>
+              )}
               {isManager &&
                 (editLevels ? (
                   <>
@@ -427,12 +472,33 @@ export default function StockCountPage() {
               </p>
             )}
 
-            {Object.entries(groups)
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([g, rows]) => (
-                <section key={g} className="mb-5 rounded-3xl border border-[#e7ddd1] bg-white p-4 shadow-sm">
-                  <h2 className="mb-2 text-lg font-semibold text-[#2a1a1a]">{g}</h2>
-                  <ul className="divide-y divide-[#f1e9df]">
+            {filtered.length === 0 && (
+              <p className="rounded-2xl bg-white p-4 text-[#6b5a52]">{lowOnly ? 'Nothing is low right now.' : 'No items match.'}</p>
+            )}
+            {groupNames.map((g) => {
+              const rows = groups[g]
+              const lowCount = rows.filter(isLow).length
+              const countedHere = rows.filter((r) => entered.some(([id]) => id === r.id)).length
+              return (
+                <section key={g} className="mb-3 overflow-hidden rounded-3xl border border-[#e7ddd1] bg-white shadow-sm">
+                  <button
+                    onClick={() => setOpen((o) => ({ ...o, [g]: !o[g] }))}
+                    className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left"
+                  >
+                    <span className="text-lg font-semibold text-[#2a1a1a]">{g}</span>
+                    <span className="flex items-center gap-2 text-sm text-[#6b5a52]">
+                      {countedHere > 0 && (
+                        <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-bold text-green-800">{countedHere} counted</span>
+                      )}
+                      {lowCount > 0 && (
+                        <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">{lowCount} low</span>
+                      )}
+                      <span>{rows.length} items</span>
+                      <span className="text-lg">{isOpen(g) ? '▾' : '▸'}</span>
+                    </span>
+                  </button>
+                  {isOpen(g) && (
+                  <ul className="divide-y divide-[#f1e9df] border-t border-[#f1e9df] px-4">
                     {rows.map((i) => (
                       <li key={i.id} className="flex flex-wrap items-center gap-3 py-2">
                         <div className="min-w-[160px] flex-1">
@@ -475,6 +541,21 @@ export default function StockCountPage() {
                                 value={levels[i.id]?.location ?? ''}
                                 onChange={(e) => setLevels((l) => ({ ...l, [i.id]: { ...l[i.id], location: e.target.value } }))}
                               />
+                            </label>
+                            <label>
+                              Section
+                              <select
+                                className={`${input} block w-44`}
+                                value={levels[i.id]?.section ?? ''}
+                                onChange={(e) => setLevels((l) => ({ ...l, [i.id]: { ...l[i.id], section: e.target.value } }))}
+                              >
+                                <option value="">{UNSORTED}</option>
+                                {SECTIONS.map((sct) => (
+                                  <option key={sct} value={sct}>
+                                    {sct}
+                                  </option>
+                                ))}
+                              </select>
                             </label>
                             {isWeight(i.unit) && (
                               <label>
@@ -519,8 +600,10 @@ export default function StockCountPage() {
                       </li>
                     ))}
                   </ul>
+                  )}
                 </section>
-              ))}
+              )
+            })}
           </>
         )}
       </div>
