@@ -43,10 +43,29 @@ type PriceItem = {
   price_updated_at: string | null
 }
 
+type Expense = { id: string; name: string; amount: number; kind: 'wages' | 'overhead' | 'ingredients'; sort_order: number }
+
 type PriceDraft = { paid: string; qty: string; unit: string }
+
+type MenuItem = { recipe_id: string; name: string; category: string; recipe_type: string; sizes: CostRow[] }
+
+// Validated chart colours (colour-blind safe, 3:1 on white) — order is fixed.
+const SEG = {
+  ingredients: { color: '#c2410c', label: 'Ingredients' },
+  wages: { color: '#0d9488', label: 'Wages' },
+  overhead: { color: '#7c3aed', label: 'Rent & overhead' },
+  profit: { color: '#a16207', label: 'Profit' },
+} as const
 
 const money = (n: number | null | undefined, digits = 2) =>
   n === null || n === undefined || Number.isNaN(Number(n)) ? '—' : `$${Number(n).toFixed(digits)}`
+
+const range = (vals: number[], fmt: (n: number) => string) => {
+  if (!vals.length) return '—'
+  const lo = Math.min(...vals)
+  const hi = Math.max(...vals)
+  return fmt(lo) === fmt(hi) ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`
+}
 
 // Industry rule of thumb: drinks ~20–30%, food ~28–35%
 function pctStyle(p: number | null) {
@@ -62,11 +81,17 @@ const typeTabs = [
   { key: 'prep', label: 'Prep batches' },
 ] as const
 
+const kindLabels: Record<Expense['kind'], string> = {
+  wages: 'Wages',
+  overhead: 'Rent & overhead',
+  ingredients: 'Stock / ingredients',
+}
+
 export default function CostingPage() {
   const supabase = useMemo(() => createClient(), [])
   const { isManager, loading: staffLoading } = useStaff()
 
-  const [tab, setTab] = useState<'menu' | 'prices'>('menu')
+  const [tab, setTab] = useState<'menu' | 'charts' | 'overhead' | 'prices'>('menu')
   const [msg, setMsg] = useState('')
 
   // ---------- menu costs
@@ -74,6 +99,8 @@ export default function CostingPage() {
   const [loadingRows, setLoadingRows] = useState(true)
   const [kind, setKind] = useState<'drink' | 'food' | 'prep'>('drink')
   const [search, setSearch] = useState('')
+  const [openCats, setOpenCats] = useState<Set<string>>(new Set())
+  const [openItem, setOpenItem] = useState<string | null>(null)
   const [openKey, setOpenKey] = useState<string | null>(null)
   const [lines, setLines] = useState<Record<string, Line[]>>({})
   const [priceEdits, setPriceEdits] = useState<Record<string, string>>({})
@@ -84,6 +111,23 @@ export default function CostingPage() {
     if (error) setMsg(error.message)
     setRows(((data as CostRow[]) ?? []).map((r) => ({ ...r, missing: (r.missing as any) ?? [] })))
     setLoadingRows(false)
+  }, [supabase])
+
+  // ---------- overhead
+  const [expenses, setExpenses] = useState<Expense[]>([])
+  const [sales, setSales] = useState<number | null>(null)
+  const [salesDraft, setSalesDraft] = useState('')
+  const [expDrafts, setExpDrafts] = useState<Record<string, Partial<Expense> & { amountText?: string }>>({})
+
+  const loadOverhead = useCallback(async () => {
+    const [{ data: ex }, { data: st }] = await Promise.all([
+      supabase.from('monthly_expenses').select('id, name, amount, kind, sort_order').order('sort_order'),
+      supabase.from('cost_settings').select('monthly_sales').eq('id', 1).maybeSingle(),
+    ])
+    setExpenses(((ex as Expense[]) ?? []).map((e) => ({ ...e, amount: Number(e.amount) })))
+    const s = st?.monthly_sales != null ? Number(st.monthly_sales) : null
+    setSales(s)
+    setSalesDraft(s != null ? String(s) : '')
   }, [supabase])
 
   // ---------- item prices
@@ -114,17 +158,46 @@ export default function CostingPage() {
     if (staffLoading || !isManager) return
     loadRows()
     loadItems()
-  }, [staffLoading, isManager, loadRows, loadItems])
+    loadOverhead()
+  }, [staffLoading, isManager, loadRows, loadItems, loadOverhead])
+
+  // ---------- overhead maths
+  const wagesTotal = expenses.filter((e) => e.kind === 'wages').reduce((s, e) => s + e.amount, 0)
+  const overheadTotal = expenses.filter((e) => e.kind === 'overhead').reduce((s, e) => s + e.amount, 0)
+  const stockTotal = expenses.filter((e) => e.kind === 'ingredients').reduce((s, e) => s + e.amount, 0)
+  const wagesRate = sales && sales > 0 ? wagesTotal / sales : null
+  const overheadRate = sales && sales > 0 ? overheadTotal / sales : null
+  const hasRates = wagesRate !== null && overheadRate !== null
 
   // ---------- menu cost helpers
   const kindOf = (r: CostRow) => (r.recipe_type === 'drink' ? 'drink' : r.recipe_type === 'prep_batch' ? 'prep' : 'food')
-  const shown = rows.filter((r) => kindOf(r) === kind && r.name.toLowerCase().includes(search.trim().toLowerCase()))
-  const byCategory = shown.reduce<Record<string, CostRow[]>>((acc, r) => {
-    ;(acc[r.category || 'Other'] ||= []).push(r)
-    return acc
-  }, {})
   const keyOf = (r: CostRow) => `${r.recipe_id}|${r.size_label ?? ''}`
   const pct = (r: CostRow) => (r.price && r.price > 0 ? Math.round((r.unit_cost / r.price) * 1000) / 10 : null)
+  const split = (r: CostRow) => {
+    const price = r.price && r.price > 0 ? r.price : null
+    if (price === null) return null
+    const wages = hasRates ? price * (wagesRate as number) : 0
+    const overhead = hasRates ? price * (overheadRate as number) : 0
+    return { price, ingredients: r.unit_cost, wages, overhead, profit: price - r.unit_cost - wages - overhead }
+  }
+
+  const groupItems = (list: CostRow[]) => {
+    const map = new Map<string, MenuItem>()
+    for (const r of list) {
+      if (!map.has(r.recipe_id))
+        map.set(r.recipe_id, { recipe_id: r.recipe_id, name: r.name, category: r.category || 'Other', recipe_type: r.recipe_type, sizes: [] })
+      map.get(r.recipe_id)!.sizes.push(r)
+    }
+    return Array.from(map.values())
+  }
+
+  const q = search.trim().toLowerCase()
+  const shownItems = groupItems(rows.filter((r) => kindOf(r) === kind && r.name.toLowerCase().includes(q)))
+  const byCategory = shownItems.reduce<Record<string, MenuItem[]>>((acc, it) => {
+    ;(acc[it.category] ||= []).push(it)
+    return acc
+  }, {})
+  const catNames = Object.keys(byCategory)
 
   const priced = rows.filter((r) => kindOf(r) !== 'prep' && r.price && r.price > 0 && r.missing.length === 0)
   const avgPct = (k: string) => {
@@ -132,6 +205,8 @@ export default function CostingPage() {
     if (!set.length) return null
     return Math.round((set.reduce((s, r) => s + r.unit_cost / (r.price as number), 0) / set.length) * 1000) / 10
   }
+  const avgFoodRatio = priced.length ? priced.reduce((s, r) => s + r.unit_cost / (r.price as number), 0) / priced.length : null
+  const breakEven = avgFoodRatio !== null && avgFoodRatio < 1 ? (wagesTotal + overheadTotal) / (1 - avgFoodRatio) : null
   const noPrice = rows.filter((r) => kindOf(r) !== 'prep' && !r.price).length
   const withMissing = rows.filter((r) => r.missing.length > 0).length
 
@@ -168,6 +243,46 @@ export default function CostingPage() {
       return n
     })
     loadRows()
+  }
+
+  // ---------- overhead editing
+  const expFor = (e: Expense) => ({ ...e, ...expDrafts[e.id] })
+  async function saveExpense(e: Expense) {
+    const d = expDrafts[e.id]
+    if (!d) return
+    const amount = d.amountText !== undefined ? Number(d.amountText || 0) : e.amount
+    if (Number.isNaN(amount) || amount < 0) return setMsg('Amount must be a number.')
+    const { error } = await supabase
+      .from('monthly_expenses')
+      .update({ name: (d.name ?? e.name).trim() || e.name, kind: d.kind ?? e.kind, amount })
+      .eq('id', e.id)
+    if (error) return setMsg(error.message)
+    setExpDrafts((x) => {
+      const n = { ...x }
+      delete n[e.id]
+      return n
+    })
+    loadOverhead()
+  }
+  async function addExpense() {
+    const { error } = await supabase
+      .from('monthly_expenses')
+      .insert({ name: 'New expense', amount: 0, kind: 'overhead', sort_order: (expenses.at(-1)?.sort_order ?? 0) + 1 })
+    if (error) return setMsg(error.message)
+    loadOverhead()
+  }
+  async function removeExpense(e: Expense) {
+    if (!confirm(`Remove “${e.name}”?`)) return
+    const { error } = await supabase.from('monthly_expenses').delete().eq('id', e.id)
+    if (error) return setMsg(error.message)
+    loadOverhead()
+  }
+  async function saveSales() {
+    const v = salesDraft.trim() === '' ? null : Number(salesDraft)
+    if (v !== null && (Number.isNaN(v) || v < 0)) return setMsg('Sales must be a number.')
+    const { error } = await supabase.from('cost_settings').update({ monthly_sales: v, updated_at: new Date().toISOString() }).eq('id', 1)
+    if (error) return setMsg(error.message)
+    setSales(v)
   }
 
   // ---------- item price helpers
@@ -236,14 +351,15 @@ export default function CostingPage() {
         <StaffNav />
         <h1 className="text-3xl font-semibold text-[#2a1a1a]">Costs</h1>
         <p className="mb-4 text-sm text-[#6b5a52]">
-          What each item costs to make, what you sell it for, and what’s left. Costs come from the recipes and the prices
-          in <b>Item prices</b>.
+          What each item costs to make, its share of wages and rent, what you sell it for, and what’s really left.
         </p>
 
         <div className="mb-4 flex flex-wrap gap-2">
           {(
             [
               ['menu', 'Menu costs'],
+              ['charts', '📊 Charts'],
+              ['overhead', `Rent, wages & overhead${hasRates ? '' : ' ⚠️'}`],
               ['prices', `Item prices${missingUsed ? ` (${missingUsed} missing)` : ''}`],
             ] as const
           ).map(([k, label]) => (
@@ -257,123 +373,369 @@ export default function CostingPage() {
           ))}
         </div>
 
-        {msg && <p className="mb-4 rounded-xl bg-white p-3 text-sm font-semibold text-[#620b0b] shadow-sm">{msg}</p>}
+        {msg && (
+          <p className="mb-4 rounded-xl bg-white p-3 text-sm font-semibold text-[#620b0b] shadow-sm" onClick={() => setMsg('')}>
+            {msg}
+          </p>
+        )}
 
-        {tab === 'menu' ? (
+        {tab !== 'overhead' && tab !== 'prices' && !hasRates && (
+          <p className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+            Wages and rent aren’t included yet — enter your average <b>monthly sales</b> in{' '}
+            <button className="font-bold underline" onClick={() => setTab('overhead')}>
+              Rent, wages &amp; overhead
+            </button>{' '}
+            to see the real profit on each item.
+          </p>
+        )}
+
+        {tab === 'menu' && (
           <>
             <div className="mb-4 grid gap-3 sm:grid-cols-4">
-              <Stat label="Avg drink cost" value={avgPct('drink') !== null ? `${avgPct('drink')}%` : '—'} hint="aim ≤ 25%" />
-              <Stat label="Avg food cost" value={avgPct('food') !== null ? `${avgPct('food')}%` : '—'} hint="aim ≤ 32%" />
-              <Stat label="No menu price" value={String(noPrice)} hint="add a price to see the %" />
-              <Stat label="Missing ingredient prices" value={String(withMissing)} hint="cost shown is too low" warn={withMissing > 0} />
+              <Stat label="Avg drink cost" value={avgPct('drink') !== null ? `${avgPct('drink')}%` : '—'} hint="ingredients · aim ≤ 25%" />
+              <Stat label="Avg food cost" value={avgPct('food') !== null ? `${avgPct('food')}%` : '—'} hint="ingredients · aim ≤ 32%" />
+              <Stat
+                label="Wages + overhead"
+                value={hasRates ? `${Math.round(((wagesRate as number) + (overheadRate as number)) * 1000) / 10}%` : '—'}
+                hint="of every sale"
+              />
+              <Stat label="Missing ingredient prices" value={String(withMissing)} hint={`${noPrice} items have no menu price`} warn={withMissing > 0} />
             </div>
 
             <div className="mb-4 flex flex-wrap items-center gap-2">
               {typeTabs.map((t) => (
                 <button
                   key={t.key}
-                  onClick={() => setKind(t.key)}
+                  onClick={() => {
+                    setKind(t.key)
+                    setOpenItem(null)
+                  }}
                   className={`rounded-full px-4 py-2 text-sm font-semibold ${kind === t.key ? 'bg-[#2a1a1a] text-white' : 'bg-white shadow-sm'}`}
                 >
                   {t.label}
                 </button>
               ))}
+              <button
+                className="rounded-full bg-white px-4 py-2 text-sm shadow-sm"
+                onClick={() => setOpenCats(openCats.size >= catNames.length ? new Set() : new Set(catNames))}
+              >
+                {openCats.size >= catNames.length && catNames.length ? 'Close all' : 'Open all'}
+              </button>
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Find…" className={`${input} ml-auto`} />
             </div>
 
             {loadingRows ? (
               <p>Working out costs…</p>
             ) : (
-              Object.entries(byCategory).map(([cat, list]) => (
-                <section key={cat} className="mb-4 overflow-x-auto rounded-3xl border border-[#e7ddd1] bg-white shadow-sm">
-                  <h2 className="px-5 pt-4 text-lg font-semibold">{cat}</h2>
-                  <table className="w-full min-w-[640px] text-left text-sm">
-                    <thead className="text-[#6b5a52]">
-                      <tr>
-                        <th className="px-5 py-2">Item</th>
-                        <th className="px-3 py-2">{kind === 'prep' ? 'Batch' : 'Size'}</th>
-                        <th className="px-3 py-2 text-right">{kind === 'prep' ? 'Batch cost' : 'Cost to make'}</th>
+              catNames.map((cat) => {
+                const list = byCategory[cat]
+                const isOpen = q !== '' || openCats.has(cat)
+                const pcts = list.flatMap((it) => it.sizes.map(pct)).filter((p): p is number => p !== null)
+                const avg = pcts.length ? Math.round((pcts.reduce((a, b) => a + b, 0) / pcts.length) * 10) / 10 : null
+                const missingCount = list.filter((it) => it.sizes.some((s) => s.missing.length)).length
+                return (
+                  <section key={cat} className="mb-3 overflow-hidden rounded-3xl border border-[#e7ddd1] bg-white shadow-sm">
+                    <button
+                      onClick={() =>
+                        setOpenCats((s) => {
+                          const n = new Set(s)
+                          if (n.has(cat)) n.delete(cat)
+                          else n.add(cat)
+                          return n
+                        })
+                      }
+                      className="flex w-full items-center gap-3 px-5 py-4 text-left"
+                    >
+                      <span className="text-lg">{isOpen ? '▾' : '▸'}</span>
+                      <span className="text-lg font-semibold">{cat}</span>
+                      <span className="text-sm text-[#6b5a52]">{list.length} items</span>
+                      {missingCount > 0 && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                          {missingCount} missing prices
+                        </span>
+                      )}
+                      {kind !== 'prep' && avg !== null && (
+                        <span className={`ml-auto rounded-full px-3 py-1 text-xs font-bold ${pctStyle(avg)}`}>avg {avg}%</span>
+                      )}
+                    </button>
+                    {isOpen && (
+                      <div className="overflow-x-auto border-t border-[#f1e9df]">
                         {kind === 'prep' ? (
-                          <th className="px-3 py-2 text-right">Cost per unit</th>
+                          <PrepTable list={list} openKey={openKey} lines={lines} toggleLines={toggleLines} keyOf={keyOf} />
                         ) : (
-                          <>
-                            <th className="px-3 py-2 text-right">Menu price</th>
-                            <th className="px-3 py-2 text-right">Food cost</th>
-                            <th className="px-3 py-2 text-right">Profit</th>
-                          </>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {list.map((r) => {
-                        const k = keyOf(r)
-                        const p = pct(r)
-                        return (
-                          <Fragment key={k}>
-                            <tr className="border-t border-[#f1e9df]">
-                              <td className="px-5 py-2">
-                                <button onClick={() => toggleLines(r)} className="text-left font-semibold underline-offset-2 hover:underline">
-                                  {openKey === k ? '▾' : '▸'} {r.name}
-                                </button>
-                                {r.missing.length > 0 && (
-                                  <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                                    {r.missing.length} without price
-                                  </span>
-                                )}
-                              </td>
-                              <td className="px-3 py-2 text-[#6b5a52]">
-                                {kind === 'prep' ? `${Number(r.yield_quantity)} ${r.yield_unit}` : r.size_label || '—'}
-                              </td>
-                              <td className="px-3 py-2 text-right font-semibold">{money(kind === 'prep' ? r.batch_cost : r.unit_cost)}</td>
-                              {kind === 'prep' ? (
-                                <td className="px-3 py-2 text-right">
-                                  {money(r.unit_cost, 4)} / {r.yield_unit}
-                                </td>
-                              ) : (
-                                <>
-                                  <td className="px-3 py-2 text-right">
-                                    <input
-                                      className={`${input} w-24 text-right`}
-                                      inputMode="decimal"
-                                      placeholder="price"
-                                      value={priceEdits[k] ?? (r.price != null ? String(r.price) : '')}
-                                      onChange={(e) => setPriceEdits((x) => ({ ...x, [k]: e.target.value }))}
-                                      onBlur={() => savePrice(r)}
-                                      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-                                    />
-                                  </td>
-                                  <td className="px-3 py-2 text-right">
-                                    {p === null ? (
-                                      '—'
-                                    ) : (
-                                      <span className={`rounded-full px-2 py-1 text-xs font-bold ${pctStyle(p)}`}>{p}%</span>
-                                    )}
-                                  </td>
-                                  <td className="px-3 py-2 text-right">{r.price ? money(r.price - r.unit_cost) : '—'}</td>
-                                </>
-                              )}
-                            </tr>
-                            {openKey === k && (
-                              <tr className="bg-[#faf7f2]">
-                                <td colSpan={kind === 'prep' ? 4 : 6} className="px-5 py-3">
-                                  <Breakdown lines={lines[k]} total={kind === 'prep' ? r.batch_cost : r.unit_cost} perUnit={kind !== 'prep' && r.recipe_type !== 'drink' ? r.yield_quantity : 1} />
-                                </td>
+                          <table className="w-full min-w-[720px] text-left text-sm">
+                            <thead className="text-[#6b5a52]">
+                              <tr>
+                                <th className="px-5 py-2">Item</th>
+                                <th className="px-3 py-2 text-right">Ingredients</th>
+                                <th className="px-3 py-2 text-right">Menu price</th>
+                                <th className="px-3 py-2 text-right">Food cost</th>
+                                <th className="px-3 py-2 text-right">Wages + overhead</th>
+                                <th className="px-3 py-2 text-right">Real profit</th>
                               </tr>
-                            )}
-                          </Fragment>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </section>
-              ))
+                            </thead>
+                            <tbody>
+                              {list.map((it) => {
+                                const open = openItem === it.recipe_id
+                                const sp = it.sizes.map(split).filter((x): x is NonNullable<ReturnType<typeof split>> => !!x)
+                                const ps = it.sizes.map(pct).filter((p): p is number => p !== null)
+                                const worst = ps.length ? Math.max(...ps) : null
+                                const missing = it.sizes.some((s) => s.missing.length)
+                                const sized = it.sizes.length > 1 || !!it.sizes[0].size_label
+                                return (
+                                  <Fragment key={it.recipe_id}>
+                                    <tr
+                                      className={`cursor-pointer border-t border-[#f1e9df] hover:bg-[#faf7f2] ${open ? 'bg-[#faf7f2]' : ''}`}
+                                      onClick={() => {
+                                        setOpenItem(open ? null : it.recipe_id)
+                                        if (!sized && !open) toggleLines(it.sizes[0])
+                                      }}
+                                    >
+                                      <td className="px-5 py-3">
+                                        <span className="font-semibold">
+                                          {open ? '▾' : '▸'} {it.name}
+                                        </span>
+                                        {sized && (
+                                          <span className="ml-2 text-xs text-[#6b5a52]">
+                                            {it.sizes.map((s) => s.size_label || 'one size').join(' · ')}
+                                          </span>
+                                        )}
+                                        {missing && (
+                                          <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                            missing prices
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="px-3 py-3 text-right font-semibold">{range(it.sizes.map((s) => s.unit_cost), (n) => money(n))}</td>
+                                      <td className="px-3 py-3 text-right">
+                                        {sp.length ? range(sp.map((x) => x.price), (n) => money(n)) : <span className="text-amber-700">add price</span>}
+                                      </td>
+                                      <td className="px-3 py-3 text-right">
+                                        {worst === null ? (
+                                          '—'
+                                        ) : (
+                                          <span className={`rounded-full px-2 py-1 text-xs font-bold ${pctStyle(worst)}`}>
+                                            {range(ps, (n) => `${n}`)}%
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="px-3 py-3 text-right text-[#6b5a52]">
+                                        {hasRates && sp.length ? range(sp.map((x) => x.wages + x.overhead), (n) => money(n)) : '—'}
+                                      </td>
+                                      <td className="px-3 py-3 text-right font-semibold">
+                                        {sp.length ? <Profit vals={sp.map((x) => x.profit)} /> : '—'}
+                                      </td>
+                                    </tr>
+                                    {open &&
+                                      it.sizes.map((r) => {
+                                        const k = keyOf(r)
+                                        const p = pct(r)
+                                        const s = split(r)
+                                        return (
+                                          <Fragment key={k}>
+                                            <tr className="bg-[#faf7f2] text-sm">
+                                              <td className="py-2 pl-10 pr-3">
+                                                <span className="font-medium">{r.size_label || 'One size'}</span>
+                                                {sized && (
+                                                  <button
+                                                    onClick={() => toggleLines(r)}
+                                                    className="ml-3 text-xs font-semibold text-[#620b0b] underline"
+                                                  >
+                                                    {openKey === k ? 'hide ingredients' : 'ingredients'}
+                                                  </button>
+                                                )}
+                                              </td>
+                                              <td className="px-3 py-2 text-right">{money(r.unit_cost)}</td>
+                                              <td className="px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
+                                                <input
+                                                  className={`${input} w-24 text-right`}
+                                                  inputMode="decimal"
+                                                  placeholder="price"
+                                                  value={priceEdits[k] ?? (r.price != null ? String(r.price) : '')}
+                                                  onChange={(e) => setPriceEdits((x) => ({ ...x, [k]: e.target.value }))}
+                                                  onBlur={() => savePrice(r)}
+                                                  onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                                                />
+                                              </td>
+                                              <td className="px-3 py-2 text-right">
+                                                {p === null ? '—' : <span className={`rounded-full px-2 py-1 text-xs font-bold ${pctStyle(p)}`}>{p}%</span>}
+                                              </td>
+                                              <td className="px-3 py-2 text-right text-[#6b5a52]">
+                                                {s && hasRates ? `${money(s.wages)} + ${money(s.overhead)}` : '—'}
+                                              </td>
+                                              <td className="px-3 py-2 text-right font-semibold">{s ? <Profit vals={[s.profit]} /> : '—'}</td>
+                                            </tr>
+                                            {openKey === k && (
+                                              <tr className="bg-[#faf7f2]">
+                                                <td colSpan={6} className="px-10 pb-4">
+                                                  {s && <SplitBar s={s} />}
+                                                  <Breakdown
+                                                    lines={lines[k]}
+                                                    total={r.unit_cost}
+                                                    perUnit={r.recipe_type !== 'drink' ? r.yield_quantity : 1}
+                                                  />
+                                                </td>
+                                              </tr>
+                                            )}
+                                          </Fragment>
+                                        )
+                                      })}
+                                  </Fragment>
+                                )
+                              })}
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                )
+              })
             )}
             <p className="text-xs text-[#6b5a52]">
-              Food cost % = cost to make ÷ menu price. Green ≤ 30%, amber up to 38%, red above. Costs use the recipe amounts —
-              items shown as “a handful” or “a pinch” are rough estimates. Tap an item to see what each ingredient costs.
+              Food cost % = ingredients ÷ menu price (green ≤ 30%, amber up to 38%, red above). Wages and overhead are shared
+              out by price: each item carries the same % of its price as your monthly wages and overhead are of your monthly
+              sales. Real profit = price − ingredients − wages − overhead. Tap an item to see its sizes and ingredients.
             </p>
           </>
-        ) : (
+        )}
+
+        {tab === 'charts' && (
+          <Charts
+            rows={rows.filter((r) => kindOf(r) !== 'prep')}
+            kindOf={kindOf}
+            split={split}
+            pct={pct}
+            hasRates={hasRates}
+          />
+        )}
+
+        {tab === 'overhead' && (
+          <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+            <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
+              <h2 className="text-lg font-semibold">Monthly costs</h2>
+              <p className="mb-3 text-sm text-[#6b5a52]">
+                Roughly what you spend in an average month. Stock / ingredients is shown for the full picture but isn’t
+                added to items again — that’s already in each recipe’s ingredient cost.
+              </p>
+              <ul className="divide-y divide-[#f1e9df]">
+                {expenses.map((e) => {
+                  const d = expFor(e)
+                  const dirty = !!expDrafts[e.id]
+                  return (
+                    <li key={e.id} className="flex flex-wrap items-center gap-2 py-2">
+                      <input
+                        className={`${input} min-w-[160px] flex-1`}
+                        value={d.name}
+                        onChange={(ev) => setExpDrafts((x) => ({ ...x, [e.id]: { ...x[e.id], name: ev.target.value } }))}
+                      />
+                      <select
+                        className={input}
+                        value={d.kind}
+                        onChange={(ev) =>
+                          setExpDrafts((x) => ({ ...x, [e.id]: { ...x[e.id], kind: ev.target.value as Expense['kind'] } }))
+                        }
+                      >
+                        {(Object.keys(kindLabels) as Expense['kind'][]).map((k) => (
+                          <option key={k} value={k}>
+                            {kindLabels[k]}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="text-sm">$</span>
+                      <input
+                        className={`${input} w-28 text-right`}
+                        inputMode="decimal"
+                        value={expDrafts[e.id]?.amountText ?? String(e.amount)}
+                        onChange={(ev) => setExpDrafts((x) => ({ ...x, [e.id]: { ...x[e.id], amountText: ev.target.value } }))}
+                      />
+                      <span className="text-xs text-[#6b5a52]">/mo</span>
+                      <button
+                        onClick={() => saveExpense(e)}
+                        disabled={!dirty}
+                        className="rounded-xl bg-[#620b0b] px-3 py-2 text-sm font-bold text-white disabled:opacity-30"
+                      >
+                        Save
+                      </button>
+                      <button onClick={() => removeExpense(e)} className="px-2 text-[#6b5a52]" title="Remove">
+                        ✕
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+              <button onClick={addExpense} className="mt-3 rounded-xl border border-[#d9cbbd] px-4 py-2 text-sm font-semibold">
+                + Add a cost
+              </button>
+            </section>
+
+            <div className="space-y-4">
+              <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
+                <h2 className="text-lg font-semibold">Average monthly sales</h2>
+                <p className="mb-3 text-sm text-[#6b5a52]">
+                  Total sales in a normal month (before tax), from Square. This is what wages and overhead are shared
+                  against.
+                </p>
+                <div className="flex items-center gap-2">
+                  <span>$</span>
+                  <input
+                    className={`${input} w-40 text-right`}
+                    inputMode="decimal"
+                    placeholder="e.g. 25000"
+                    value={salesDraft}
+                    onChange={(e) => setSalesDraft(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && saveSales()}
+                  />
+                  <button onClick={saveSales} className="rounded-xl bg-[#620b0b] px-4 py-2 font-bold text-white">
+                    Save
+                  </button>
+                </div>
+              </section>
+
+              <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
+                <h2 className="mb-3 text-lg font-semibold">What this means</h2>
+                <dl className="space-y-2 text-sm">
+                  <Row k="Wages" v={`${money(wagesTotal, 0)} /mo`} />
+                  <Row k="Rent & overhead" v={`${money(overheadTotal, 0)} /mo`} />
+                  <Row k="Stock / ingredients" v={`${money(stockTotal, 0)} /mo`} />
+                  <Row k="Total going out" v={`${money(wagesTotal + overheadTotal + stockTotal, 0)} /mo`} bold />
+                  {hasRates && sales ? (
+                    <>
+                      <hr className="border-[#f1e9df]" />
+                      <Row k="Wages share of each sale" v={`${Math.round((wagesRate as number) * 1000) / 10}%`} />
+                      <Row k="Overhead share of each sale" v={`${Math.round((overheadRate as number) * 1000) / 10}%`} />
+                      <p className="rounded-xl bg-[#faf7f2] p-3">
+                        On a <b>$6</b> latte, about <b>{money(6 * (wagesRate as number))}</b> goes to wages and{' '}
+                        <b>{money(6 * (overheadRate as number))}</b> to rent &amp; overhead, before ingredients.
+                      </p>
+                      <Row
+                        k="Left over each month"
+                        v={money(sales - wagesTotal - overheadTotal - stockTotal, 0)}
+                        bold
+                      />
+                    </>
+                  ) : (
+                    <p className="rounded-xl bg-amber-50 p-3 text-amber-900">Add your monthly sales to share these out across the menu.</p>
+                  )}
+                  {breakEven !== null && (
+                    <p className="rounded-xl bg-[#faf7f2] p-3">
+                      <b>Break-even:</b> at your current average food cost ({Math.round((avgFoodRatio as number) * 100)}%), you
+                      need about <b>{money(breakEven, 0)}</b> in sales a month (≈ {money(breakEven / 30, 0)} a day) to cover
+                      everything.
+                    </p>
+                  )}
+                </dl>
+              </section>
+
+              <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
+                <h2 className="mb-3 text-lg font-semibold">Where the money goes each month</h2>
+                <ExpenseBars expenses={expenses} />
+              </section>
+            </div>
+          </div>
+        )}
+
+        {tab === 'prices' && (
           <>
             <p className="mb-3 rounded-xl bg-white p-3 text-sm text-[#6b5a52]">
               For each item, type what you pay and how much you get — e.g. <b>$7.68 for 4 L</b> of milk, <b>$30 for 50 pc</b> of
@@ -464,12 +826,323 @@ export default function CostingPage() {
   )
 }
 
+type Split = { price: number; ingredients: number; wages: number; overhead: number; profit: number }
+
 function Stat({ label, value, hint, warn }: { label: string; value: string; hint: string; warn?: boolean }) {
   return (
     <div className={`rounded-3xl p-4 shadow-sm ${warn ? 'bg-amber-50' : 'bg-white'}`}>
       <p className="text-xs uppercase tracking-[0.15em] text-[#6b5a52]">{label}</p>
       <p className="mt-1 text-2xl font-semibold text-[#2a1a1a]">{value}</p>
       <p className="text-xs text-[#6b5a52]">{hint}</p>
+    </div>
+  )
+}
+
+function Row({ k, v, bold }: { k: string; v: string; bold?: boolean }) {
+  return (
+    <div className={`flex justify-between ${bold ? 'font-semibold' : ''}`}>
+      <dt className="text-[#6b5a52]">{k}</dt>
+      <dd>{v}</dd>
+    </div>
+  )
+}
+
+function Profit({ vals }: { vals: number[] }) {
+  const lo = Math.min(...vals)
+  const hi = Math.max(...vals)
+  const f = (n: number) => (n < 0 ? `−$${Math.abs(n).toFixed(2)}` : `$${n.toFixed(2)}`)
+  return <span className={lo < 0 ? 'text-red-700' : 'text-green-800'}>{f(lo) === f(hi) ? f(lo) : `${f(lo)} to ${f(hi)}`}</span>
+}
+
+function Legend() {
+  return (
+    <div className="mb-3 flex flex-wrap gap-4 text-xs text-[#2a1a1a]">
+      {Object.values(SEG).map((s) => (
+        <span key={s.label} className="flex items-center gap-1.5">
+          <span className="inline-block h-3 w-3 rounded-sm" style={{ background: s.color }} />
+          {s.label}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+/** One horizontal bar, split into ingredients / wages / overhead / profit, scaled to `max` dollars. */
+function StackBar({ s, max, height = 'h-4' }: { s: Split; max: number; height?: string }) {
+  const parts = [
+    ['ingredients', s.ingredients],
+    ['wages', s.wages],
+    ['overhead', s.overhead],
+    ['profit', Math.max(0, s.profit)],
+  ] as const
+  return (
+    <div className={`flex ${height} gap-[2px]`}>
+      {parts.map(([k, v]) =>
+        v > 0 ? (
+          <div
+            key={k}
+            title={`${SEG[k].label}: $${v.toFixed(2)} (${Math.round((v / s.price) * 100)}% of price)`}
+            className="first:rounded-l last:rounded-r"
+            style={{ width: `${(v / max) * 100}%`, background: SEG[k].color }}
+          />
+        ) : null
+      )}
+    </div>
+  )
+}
+
+function SplitBar({ s }: { s: Split }) {
+  return (
+    <div className="mb-3 max-w-xl pt-2">
+      <Legend />
+      <StackBar s={s} max={Math.max(s.price, s.ingredients + s.wages + s.overhead)} height="h-6" />
+      <p className="mt-1 text-xs text-[#6b5a52]">
+        Of the {`$${s.price.toFixed(2)}`} price: ingredients ${s.ingredients.toFixed(2)} · wages ${s.wages.toFixed(2)} · overhead $
+        {s.overhead.toFixed(2)} · {s.profit >= 0 ? `profit $${s.profit.toFixed(2)}` : `loss $${Math.abs(s.profit).toFixed(2)}`}
+      </p>
+    </div>
+  )
+}
+
+function ExpenseBars({ expenses }: { expenses: Expense[] }) {
+  const list = expenses.filter((e) => e.amount > 0).sort((a, b) => b.amount - a.amount)
+  const total = list.reduce((s, e) => s + e.amount, 0)
+  if (!list.length) return <p className="text-sm text-[#6b5a52]">Add some monthly costs first.</p>
+  const max = list[0].amount
+  const colour = (k: Expense['kind']) => (k === 'wages' ? SEG.wages.color : k === 'overhead' ? SEG.overhead.color : SEG.ingredients.color)
+  return (
+    <div className="space-y-2">
+      {list.map((e) => (
+        <div key={e.id} className="text-sm">
+          <div className="flex justify-between">
+            <span>{e.name}</span>
+            <span className="text-[#6b5a52]">
+              ${e.amount.toLocaleString()} · {Math.round((e.amount / total) * 100)}%
+            </span>
+          </div>
+          <div className="h-3 rounded-r bg-[#f1e9df]">
+            <div className="h-3 rounded-r" style={{ width: `${(e.amount / max) * 100}%`, background: colour(e.kind) }} />
+          </div>
+        </div>
+      ))}
+      <p className="pt-1 text-xs text-[#6b5a52]">
+        Colour shows the type: <span style={{ color: SEG.wages.color }}>■</span> wages,{' '}
+        <span style={{ color: SEG.overhead.color }}>■</span> rent &amp; overhead, <span style={{ color: SEG.ingredients.color }}>■</span>{' '}
+        stock.
+      </p>
+    </div>
+  )
+}
+
+function PrepTable({
+  list,
+  openKey,
+  lines,
+  toggleLines,
+  keyOf,
+}: {
+  list: MenuItem[]
+  openKey: string | null
+  lines: Record<string, Line[]>
+  toggleLines: (r: CostRow) => void
+  keyOf: (r: CostRow) => string
+}) {
+  return (
+    <table className="w-full min-w-[560px] text-left text-sm">
+      <thead className="text-[#6b5a52]">
+        <tr>
+          <th className="px-5 py-2">Item</th>
+          <th className="px-3 py-2">Batch</th>
+          <th className="px-3 py-2 text-right">Batch cost</th>
+          <th className="px-3 py-2 text-right">Cost per unit</th>
+        </tr>
+      </thead>
+      <tbody>
+        {list.flatMap((it) =>
+          it.sizes.map((r) => {
+            const k = keyOf(r)
+            return (
+              <Fragment key={k}>
+                <tr className="cursor-pointer border-t border-[#f1e9df] hover:bg-[#faf7f2]" onClick={() => toggleLines(r)}>
+                  <td className="px-5 py-3 font-semibold">
+                    {openKey === k ? '▾' : '▸'} {r.name}
+                    {r.missing.length > 0 && (
+                      <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                        {r.missing.length} without price
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-3 py-3 text-[#6b5a52]">
+                    {Number(r.yield_quantity)} {r.yield_unit}
+                  </td>
+                  <td className="px-3 py-3 text-right font-semibold">{money(r.batch_cost)}</td>
+                  <td className="px-3 py-3 text-right">
+                    {money(r.unit_cost, 4)} / {r.yield_unit}
+                  </td>
+                </tr>
+                {openKey === k && (
+                  <tr className="bg-[#faf7f2]">
+                    <td colSpan={4} className="px-5 py-3">
+                      <Breakdown lines={lines[k]} total={r.batch_cost} perUnit={1} />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            )
+          })
+        )}
+      </tbody>
+    </table>
+  )
+}
+
+function Charts({
+  rows,
+  kindOf,
+  split,
+  pct,
+  hasRates,
+}: {
+  rows: CostRow[]
+  kindOf: (r: CostRow) => string
+  split: (r: CostRow) => Split | null
+  pct: (r: CostRow) => number | null
+  hasRates: boolean
+}) {
+  const [kind, setKind] = useState<'drink' | 'food'>('drink')
+  const [cat, setCat] = useState('All')
+  const [sort, setSort] = useState<'profit' | 'margin' | 'cost'>('margin')
+
+  const ofKind = rows.filter((r) => kindOf(r) === kind)
+  const cats = ['All', ...Array.from(new Set(ofKind.map((r) => r.category || 'Other'))).sort()]
+  const inCat = ofKind.filter((r) => cat === 'All' || (r.category || 'Other') === cat)
+  const data = inCat
+    .map((r) => ({ r, s: split(r), p: pct(r) }))
+    .filter((d): d is { r: CostRow; s: Split; p: number } => d.s !== null && d.p !== null)
+    .sort((a, b) =>
+      sort === 'profit' ? b.s.profit - a.s.profit : sort === 'margin' ? b.s.profit / b.s.price - a.s.profit / a.s.price : b.p - a.p
+    )
+  const max = Math.max(1, ...data.map((d) => Math.max(d.s.price, d.s.ingredients + d.s.wages + d.s.overhead)))
+
+  // average sale, as shares of price
+  const avg = data.length
+    ? (['ingredients', 'wages', 'overhead', 'profit'] as const).reduce(
+        (acc, k) => ({ ...acc, [k]: data.reduce((s, d) => s + d.s[k] / d.s.price, 0) / data.length }),
+        { price: 1 } as Split
+      )
+    : null
+  const losses = data.filter((d) => d.s.profit < 0)
+  const label = (r: CostRow) => `${r.name}${r.size_label ? ` · ${r.size_label}` : ''}`
+  const ranked = [...data].sort((a, b) => b.p - a.p).slice(0, 15)
+  const pMax = Math.max(50, ...ranked.map((d) => d.p))
+
+  const sel = 'rounded-xl border border-[#d9cbbd] bg-white px-3 py-2 text-sm'
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {(['drink', 'food'] as const).map((k) => (
+          <button
+            key={k}
+            onClick={() => {
+              setKind(k)
+              setCat('All')
+            }}
+            className={`rounded-full px-4 py-2 text-sm font-semibold ${kind === k ? 'bg-[#2a1a1a] text-white' : 'bg-white shadow-sm'}`}
+          >
+            {k === 'drink' ? 'Drinks' : 'Food & desserts'}
+          </button>
+        ))}
+        <select className={sel} value={cat} onChange={(e) => setCat(e.target.value)}>
+          {cats.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+        <select className={`${sel} ml-auto`} value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+          <option value="margin">Sort: best margin first</option>
+          <option value="profit">Sort: most $ profit first</option>
+          <option value="cost">Sort: highest food cost first</option>
+        </select>
+      </div>
+
+      {!data.length ? (
+        <p className="rounded-2xl bg-white p-4 text-[#6b5a52]">No items with a menu price here yet — add prices in Menu costs.</p>
+      ) : (
+        <>
+          <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
+            <h2 className="text-lg font-semibold">Where an average {kind === 'drink' ? 'drink' : 'food'} sale goes</h2>
+            <p className="mb-3 text-sm text-[#6b5a52]">
+              Average across {data.length} priced items{cat !== 'All' ? ` in ${cat}` : ''}.
+              {!hasRates && ' Wages and overhead will show once monthly sales are entered.'}
+            </p>
+            <Legend />
+            {avg && (
+              <>
+                <StackBar s={avg} max={Math.max(1, avg.ingredients + avg.wages + avg.overhead)} height="h-10" />
+                <div className="mt-2 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+                  {(['ingredients', 'wages', 'overhead', 'profit'] as const).map((k) => (
+                    <div key={k}>
+                      <p className="text-xs text-[#6b5a52]">{SEG[k].label}</p>
+                      <p className={`text-xl font-semibold ${k === 'profit' && avg.profit < 0 ? 'text-red-700' : ''}`}>
+                        {Math.round(avg[k] * 100)}¢
+                      </p>
+                      <p className="text-xs text-[#6b5a52]">of every $1</p>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+
+          <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
+            <h2 className="text-lg font-semibold">Item by item</h2>
+            <p className="mb-3 text-sm text-[#6b5a52]">
+              Each bar is the menu price, split into what it costs and what’s left. Hover a colour for the amount.
+              {losses.length > 0 && (
+                <b className="text-red-700"> {losses.length} item{losses.length > 1 ? 's are' : ' is'} losing money.</b>
+              )}
+            </p>
+            <Legend />
+            <div className="space-y-1.5">
+              {data.map(({ r, s }) => (
+                <div key={`${r.recipe_id}|${r.size_label}`} className="grid grid-cols-[minmax(110px,190px)_1fr_auto] items-center gap-3 text-sm">
+                  <span className="truncate" title={label(r)}>
+                    {label(r)}
+                    {r.missing.length > 0 && <span className="text-amber-700"> *</span>}
+                  </span>
+                  <StackBar s={s} max={max} />
+                  <span className={`w-28 text-right tabular-nums ${s.profit < 0 ? 'font-semibold text-red-700' : 'text-[#2a1a1a]'}`}>
+                    {s.profit < 0 ? `−$${Math.abs(s.profit).toFixed(2)}` : `$${s.profit.toFixed(2)}`}{' '}
+                    <span className="text-xs text-[#6b5a52]">({Math.round((s.profit / s.price) * 100)}%)</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+            {data.some((d) => d.r.missing.length) && (
+              <p className="mt-3 text-xs text-amber-800">* some ingredients have no price yet, so the real cost is higher.</p>
+            )}
+          </section>
+
+          <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
+            <h2 className="text-lg font-semibold">Highest food cost %</h2>
+            <p className="mb-3 text-sm text-[#6b5a52]">Ingredients ÷ menu price. The dashed line is the 30% target.</p>
+            <div className="relative space-y-1.5">
+              {ranked.map(({ r, p }) => (
+                <div key={`${r.recipe_id}|${r.size_label}`} className="grid grid-cols-[minmax(110px,190px)_1fr_3.5rem] items-center gap-3 text-sm">
+                  <span className="truncate" title={label(r)}>
+                    {label(r)}
+                  </span>
+                  <div className="relative h-4">
+                    <div className="h-4 rounded-r" style={{ width: `${(p / pMax) * 100}%`, background: SEG.ingredients.color }} />
+                    <div className="absolute inset-y-[-4px] border-l-2 border-dashed border-[#2a1a1a]/50" style={{ left: `${(30 / pMax) * 100}%` }} />
+                  </div>
+                  <span className={`text-right font-semibold tabular-nums ${p > 38 ? 'text-red-700' : ''}`}>{p}%</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        </>
+      )}
     </div>
   )
 }
