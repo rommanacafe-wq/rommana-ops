@@ -54,6 +54,18 @@ export async function PATCH(req: Request) {
       return Response.json({ error: recipeError.message }, { status: 500 })
     }
 
+    // Keep the extra details this editor doesn't show (barista/kitchen wording like
+    // "2 cups", whether a line comes off stock, step titles) when a recipe is re-saved.
+    const { data: oldIngredients } = await supabase
+      .from('recipe_ingredients')
+      .select('inventory_item_id, quantity, display_amount, deduct_stock, notes, is_optional, size_label')
+      .eq('recipe_id', id)
+    const { data: oldSteps } = await supabase
+      .from('recipe_steps')
+      .select('instruction, step_title, time_minutes, quality_note, reference_media_url')
+      .eq('recipe_id', id)
+    const unusedOld = [...(oldIngredients ?? [])]
+
     const { error: deleteIngredientsError } = await supabase
       .from('recipe_ingredients')
       .delete()
@@ -71,12 +83,26 @@ export async function PATCH(req: Request) {
           !Number.isNaN(Number(item.quantity)) &&
           String(item.unit ?? '').trim()
       )
-      .map((item: any) => ({
-        recipe_id: id,
-        inventory_item_id: item.inventory_item_id,
-        quantity: Number(item.quantity),
-        unit: String(item.unit).trim(),
-      }))
+      .map((item: any) => {
+        const idx = unusedOld.findIndex((o) => o.inventory_item_id === item.inventory_item_id)
+        const old = idx >= 0 ? unusedOld.splice(idx, 1)[0] : null
+        const sameAmount = old && Number(old.quantity) === Number(item.quantity)
+        return {
+          recipe_id: id,
+          inventory_item_id: item.inventory_item_id,
+          quantity: Number(item.quantity),
+          unit: String(item.unit).trim(),
+          ...(old
+            ? {
+                display_amount: sameAmount ? old.display_amount : null,
+                deduct_stock: old.deduct_stock,
+                notes: old.notes,
+                is_optional: old.is_optional,
+                size_label: old.size_label,
+              }
+            : {}),
+        }
+      })
 
     if (ingredientRows.length > 0) {
       const { error: ingredientsError } = await supabase
@@ -99,11 +125,23 @@ export async function PATCH(req: Request) {
 
     const stepRows = steps
       .filter((step: any) => String(step.instruction ?? '').trim())
-      .map((step: any, index: number) => ({
-        recipe_id: id,
-        step_number: index + 1,
-        instruction: String(step.instruction).trim(),
-      }))
+      .map((step: any, index: number) => {
+        const instruction = String(step.instruction).trim()
+        const old = (oldSteps ?? []).find((o) => o.instruction === instruction)
+        return {
+          recipe_id: id,
+          step_number: index + 1,
+          instruction,
+          ...(old
+            ? {
+                step_title: old.step_title,
+                time_minutes: old.time_minutes,
+                quality_note: old.quality_note,
+                reference_media_url: old.reference_media_url,
+              }
+            : {}),
+        }
+      })
 
     if (stepRows.length > 0) {
       const { error: stepsError } = await supabase
