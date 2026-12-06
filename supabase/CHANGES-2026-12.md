@@ -33,3 +33,4 @@ Applied migrations (see Supabase → Database → Migrations):
   42 kitchen recipes loaded from "Ops app upload recipes" (17 existing updated, 25 added, incl. 11 new prep batches)
 - stock_containers_tare — stock_containers (name, empty weight in g) + inventory_items.container_id
 - stock_sections_and_cleanup — inventory_items.stock_group (15 sections), fixed miscategorised items, tidied item names
+- menu_cost_analysis / simple_item_prices — recipes.size_prices, cost functions (menu_cost_report, recipe_cost_lines), "I pay $X for Y unit" item prices that set cost_per_unit; Akawi price fixed to per block

@@ -62,7 +62,7 @@ export default function StockCountPage() {
   const [weigh, setWeigh] = useState<Record<string, Weigh>>({})
   const [newBox, setNewBox] = useState({ name: '', weight: '' })
   const [groupBy, setGroupBy] = useState<'section' | 'location'>('section')
-  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const [selected, setSelected] = useState<string | null>(null)
   const [lowOnly, setLowOnly] = useState(false)
   const [search, setSearch] = useState('')
   const [counts, setCounts] = useState<Record<string, string>>({})
@@ -119,7 +119,9 @@ export default function StockCountPage() {
     groupBy === 'section' ? sectionRank(a) - sectionRank(b) || a.localeCompare(b) : a.localeCompare(b)
   )
   // Sections start closed so the page is short; searching or "low only" opens everything that matches
-  const isOpen = (g: string) => searching || lowOnly || !!open[g]
+  // Section buttons first; tap one to see its items. Searching or "Low only" lists matches straight away.
+  const showTiles = !searching && !lowOnly && !selected
+  const visibleGroups = searching || lowOnly ? groupNames : selected ? groupNames.filter((g) => g === selected) : []
 
   const boxFor = (id: string | null | undefined) => containers.find((c) => c.id === id)
 
@@ -275,8 +277,8 @@ export default function StockCountPage() {
         <StaffNav />
         <h1 className="text-3xl font-semibold text-[#2a1a1a]">Stock</h1>
         <p className="mb-4 text-sm text-[#6b5a52]">
-          Count what’s on the shelf, type the number, press Save. Only items you type a number for are changed. For things
-          kept in a tub, tap <b>⚖️ Weigh in tub</b> and type what the scale says — the tub’s weight is taken off for you.
+          Pick a section, count what’s on the shelf, type the number. You can do several sections and press Save once at
+          the end — only items you type a number for are changed. For things kept in a tub, tap <b>⚖️ Weigh in tub</b>.
         </p>
 
         <div className="mb-4 flex flex-wrap gap-2">
@@ -426,7 +428,14 @@ export default function StockCountPage() {
           <>
             <div className="mb-4 flex flex-wrap items-center gap-2">
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Find an item…" className={`${input} flex-1`} />
-              <select value={groupBy} onChange={(e) => setGroupBy(e.target.value as any)} className={input}>
+              <select
+                value={groupBy}
+                onChange={(e) => {
+                  setGroupBy(e.target.value as any)
+                  setSelected(null)
+                }}
+                className={input}
+              >
                 <option value="section">By section</option>
                 <option value="location">By where it’s kept</option>
               </select>
@@ -436,17 +445,6 @@ export default function StockCountPage() {
               >
                 Low only
               </button>
-              {!searching && !lowOnly && (
-                <button
-                  onClick={() => {
-                    const anyOpen = groupNames.some((g) => open[g])
-                    setOpen(anyOpen ? {} : Object.fromEntries(groupNames.map((g) => [g, true])))
-                  }}
-                  className="rounded-xl border border-[#d9cbbd] bg-white px-4 py-2"
-                >
-                  {groupNames.some((g) => open[g]) ? 'Close all' : 'Open all'}
-                </button>
-              )}
               {isManager &&
                 (editLevels ? (
                   <>
@@ -475,30 +473,47 @@ export default function StockCountPage() {
             {filtered.length === 0 && (
               <p className="rounded-2xl bg-white p-4 text-[#6b5a52]">{lowOnly ? 'Nothing is low right now.' : 'No items match.'}</p>
             )}
-            {groupNames.map((g) => {
+            {showTiles && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                {groupNames.map((g) => {
+                  const rows = groups[g]
+                  const lowCount = rows.filter(isLow).length
+                  const countedHere = rows.filter((r) => entered.some(([id]) => id === r.id)).length
+                  return (
+                    <button
+                      key={g}
+                      onClick={() => setSelected(g)}
+                      className="flex min-h-[110px] flex-col justify-between rounded-3xl border border-[#e7ddd1] bg-white p-4 text-left shadow-sm transition active:scale-[0.98] hover:shadow-md"
+                    >
+                      <span className="text-lg font-semibold leading-tight text-[#2a1a1a]">{g}</span>
+                      <span className="mt-2 flex flex-wrap items-center gap-1 text-xs text-[#6b5a52]">
+                        <span>{rows.length} items</span>
+                        {lowCount > 0 && (
+                          <span className="rounded-full bg-red-100 px-2 py-0.5 font-bold text-red-700">{lowCount} low</span>
+                        )}
+                        {countedHere > 0 && (
+                          <span className="rounded-full bg-green-100 px-2 py-0.5 font-bold text-green-800">{countedHere} counted</span>
+                        )}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {selected && !searching && !lowOnly && (
+              <button onClick={() => setSelected(null)} className="mb-3 rounded-xl bg-white px-4 py-2 font-semibold shadow-sm">
+                ← All sections
+              </button>
+            )}
+
+            {visibleGroups.map((g) => {
               const rows = groups[g]
-              const lowCount = rows.filter(isLow).length
-              const countedHere = rows.filter((r) => entered.some(([id]) => id === r.id)).length
               return (
                 <section key={g} className="mb-3 overflow-hidden rounded-3xl border border-[#e7ddd1] bg-white shadow-sm">
-                  <button
-                    onClick={() => setOpen((o) => ({ ...o, [g]: !o[g] }))}
-                    className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left"
-                  >
-                    <span className="text-lg font-semibold text-[#2a1a1a]">{g}</span>
-                    <span className="flex items-center gap-2 text-sm text-[#6b5a52]">
-                      {countedHere > 0 && (
-                        <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-bold text-green-800">{countedHere} counted</span>
-                      )}
-                      {lowCount > 0 && (
-                        <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">{lowCount} low</span>
-                      )}
-                      <span>{rows.length} items</span>
-                      <span className="text-lg">{isOpen(g) ? '▾' : '▸'}</span>
-                    </span>
-                  </button>
-                  {isOpen(g) && (
-                  <ul className="divide-y divide-[#f1e9df] border-t border-[#f1e9df] px-4">
+                  <h2 className="px-5 pt-4 text-lg font-semibold text-[#2a1a1a]">{g}</h2>
+                  {(
+                  <ul className="divide-y divide-[#f1e9df] px-4">
                     {rows.map((i) => (
                       <li key={i.id} className="flex flex-wrap items-center gap-3 py-2">
                         <div className="min-w-[160px] flex-1">
