@@ -34,3 +34,8 @@ Applied migrations (see Supabase → Database → Migrations):
 - stock_containers_tare — stock_containers (name, empty weight in g) + inventory_items.container_id
 - stock_sections_and_cleanup — inventory_items.stock_group (15 sections), fixed miscategorised items, tidied item names
 - menu_cost_analysis / simple_item_prices — recipes.size_prices, cost functions (menu_cost_report, recipe_cost_lines), "I pay $X for Y unit" item prices that set cost_per_unit; Akawi price fixed to per block
+
+## monthly_expenses_overhead
+- `monthly_expenses` (name, amount, kind wages|overhead|ingredients, sort_order) — managers only. Seeded: Rent 5000, Wages 5000, Stock 2000, plus empty lines for utilities, internet, POS, devices, insurance, cleaning, repairs.
+- `cost_settings` (single row id=1, monthly_sales) — managers only.
+- Costs page shares wages + overhead out by price: share = price × (monthly wages or overhead ÷ monthly sales).
