@@ -15,10 +15,16 @@ type Item = {
   par_level: number
   reorder_level: number
   storage_location: string | null
+  container_id: string | null
   suppliers: { name: string } | null
 }
 
-type Levels = { par: string; reorder: string; location: string }
+type Levels = { par: string; reorder: string; location: string; container: string }
+type Container = { id: string; name: string; empty_weight_g: number }
+type Weigh = { scale: string; tubs: string; container: string }
+
+// Items counted by weight can be weighed in their tub; the tub's weight is taken off.
+const isWeight = (unit: string) => ['g', 'kg'].includes((unit || '').trim().toLowerCase())
 
 const categoryLabels: Record<string, string> = {
   'raw ingredient': 'Ingredients',
@@ -35,7 +41,10 @@ export default function StockCountPage() {
 
   const [items, setItems] = useState<Item[]>([])
   const [loading, setLoading] = useState(true)
-  const [tab, setTab] = useState<'count' | 'order'>('count')
+  const [tab, setTab] = useState<'count' | 'order' | 'containers'>('count')
+  const [containers, setContainers] = useState<Container[]>([])
+  const [weigh, setWeigh] = useState<Record<string, Weigh>>({})
+  const [newBox, setNewBox] = useState({ name: '', weight: '' })
   const [groupBy, setGroupBy] = useState<'location' | 'category'>('category')
   const [search, setSearch] = useState('')
   const [counts, setCounts] = useState<Record<string, string>>({})
@@ -47,7 +56,7 @@ export default function StockCountPage() {
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from('inventory_items')
-      .select('id, name, category, unit, current_quantity, par_level, reorder_level, storage_location, suppliers(name)')
+      .select('id, name, category, unit, current_quantity, par_level, reorder_level, storage_location, container_id, suppliers(name)')
       .eq('is_active', true)
       .order('name')
     if (error) setMsg(error.message)
@@ -55,6 +64,20 @@ export default function StockCountPage() {
       .filter((r) => r.name !== 'Water')
       .map((r) => ({ ...r, suppliers: Array.isArray(r.suppliers) ? r.suppliers[0] ?? null : r.suppliers }))
     setItems(rows)
+    // items with a container start in "weigh in tub" mode
+    setWeigh((w) => {
+      const next = { ...w }
+      rows.forEach((r: Item) => {
+        if (r.container_id && isWeight(r.unit) && !next[r.id]) next[r.id] = { scale: '', tubs: '1', container: r.container_id }
+      })
+      return next
+    })
+    const { data: boxes } = await supabase
+      .from('stock_containers')
+      .select('id, name, empty_weight_g')
+      .eq('is_active', true)
+      .order('name')
+    setContainers((boxes as Container[]) ?? [])
     setLoading(false)
   }, [supabase])
 
@@ -73,7 +96,33 @@ export default function StockCountPage() {
     return acc
   }, {})
 
-  const entered = Object.entries(counts).filter(([, v]) => v.trim() !== '' && !Number.isNaN(Number(v)))
+  const boxFor = (id: string | null | undefined) => containers.find((c) => c.id === id)
+
+  // Net weight in the item's own unit, or null if nothing typed yet
+  function netFromScale(i: Item): { net: number; negative: boolean } | null {
+    const w = weigh[i.id]
+    if (!w || w.scale.trim() === '' || Number.isNaN(Number(w.scale))) return null
+    const tare = (boxFor(w.container)?.empty_weight_g ?? 0) * Math.max(0, Number(w.tubs || 1))
+    const grams = Number(w.scale) - tare
+    const inUnit = i.unit.trim().toLowerCase() === 'kg' ? grams / 1000 : grams
+    return { net: Math.max(0, Math.round(inUnit * 1000) / 1000), negative: grams < 0 }
+  }
+
+  const weighedEntries: [string, string][] = items
+    .filter((i) => weigh[i.id]?.container)
+    .map((i) => [i.id, netFromScale(i)] as const)
+    .filter(([, r]) => r !== null)
+    .map(([id, r]) => [id, String(r!.net)])
+  const entered = [
+    ...Object.entries(counts).filter(
+      ([id, v]) => !weigh[id]?.container && v.trim() !== '' && !Number.isNaN(Number(v))
+    ),
+    ...weighedEntries,
+  ]
+
+  function startWeigh(i: Item, container: string) {
+    setWeigh((w) => ({ ...w, [i.id]: { scale: w[i.id]?.scale ?? '', tubs: w[i.id]?.tubs ?? '1', container } }))
+  }
 
   async function saveCount() {
     if (entered.length === 0) return setMsg('Type a number next to at least one item first.')
@@ -86,6 +135,7 @@ export default function StockCountPage() {
     if (error) return setMsg(error.message)
     setMsg(`Saved. ${data?.changed ?? 0} item${data?.changed === 1 ? '' : 's'} updated.`)
     setCounts({})
+    setWeigh({})
     load()
   }
 
@@ -96,6 +146,7 @@ export default function StockCountPage() {
         par: String(Number(i.par_level ?? 0)),
         reorder: String(Number(i.reorder_level ?? 0)),
         location: i.storage_location ?? '',
+        container: i.container_id ?? '',
       }
     })
     setLevels(l)
@@ -111,14 +162,20 @@ export default function StockCountPage() {
         l &&
         (toNum(l.par) !== Number(i.par_level ?? 0) ||
           toNum(l.reorder) !== Number(i.reorder_level ?? 0) ||
-          (l.location.trim() || null) !== (i.storage_location || null))
+          (l.location.trim() || null) !== (i.storage_location || null) ||
+          (l.container || null) !== (i.container_id || null))
       )
     })
     for (const i of changed) {
       const l = levels[i.id]
       const { error } = await supabase
         .from('inventory_items')
-        .update({ par_level: toNum(l.par), reorder_level: toNum(l.reorder), storage_location: l.location.trim() || null })
+        .update({
+          par_level: toNum(l.par),
+          reorder_level: toNum(l.reorder),
+          storage_location: l.location.trim() || null,
+          container_id: l.container || null,
+        })
         .eq('id', i.id)
       if (error) {
         setSaving(false)
@@ -128,6 +185,29 @@ export default function StockCountPage() {
     setSaving(false)
     setEditLevels(false)
     setMsg(`Saved levels for ${changed.length} item${changed.length === 1 ? '' : 's'}.`)
+    load()
+  }
+
+  // ---- containers (managers)
+  async function addContainer() {
+    const w = Number(newBox.weight)
+    if (!newBox.name.trim() || !newBox.weight.trim() || Number.isNaN(w) || w < 0)
+      return setMsg('Give the container a name and its empty weight in grams.')
+    const { error } = await supabase.from('stock_containers').insert({ name: newBox.name.trim(), empty_weight_g: w })
+    if (error) return setMsg(error.message)
+    setNewBox({ name: '', weight: '' })
+    setMsg('Container added. Now set which items are kept in it (Count → Set levels).')
+    load()
+  }
+  async function updateContainer(c: Container, patch: Partial<Container>) {
+    const { error } = await supabase.from('stock_containers').update(patch).eq('id', c.id)
+    if (error) return setMsg(error.message)
+    load()
+  }
+  async function removeContainer(c: Container) {
+    if (!window.confirm(`Remove “${c.name}”? Items kept in it will go back to a plain count.`)) return
+    await supabase.from('inventory_items').update({ container_id: null }).eq('container_id', c.id)
+    await supabase.from('stock_containers').update({ is_active: false }).eq('id', c.id)
     load()
   }
 
@@ -167,7 +247,8 @@ export default function StockCountPage() {
         <StaffNav />
         <h1 className="text-3xl font-semibold text-[#2a1a1a]">Stock</h1>
         <p className="mb-4 text-sm text-[#6b5a52]">
-          Count what’s on the shelf, type the number, press Save. Only items you type a number for are changed.
+          Count what’s on the shelf, type the number, press Save. Only items you type a number for are changed. For things
+          kept in a tub, tap <b>⚖️ Weigh in tub</b> and type what the scale says — the tub’s weight is taken off for you.
         </p>
 
         <div className="mb-4 flex flex-wrap gap-2">
@@ -183,6 +264,14 @@ export default function StockCountPage() {
           >
             Need to order {toOrder.length > 0 && <span className="ml-1 rounded-full bg-red-600 px-2 text-xs text-white">{toOrder.length}</span>}
           </button>
+          {isManager && (
+            <button
+              onClick={() => setTab('containers')}
+              className={`rounded-full px-5 py-2 font-semibold ${tab === 'containers' ? 'bg-[#620b0b] text-white' : 'bg-white shadow-sm'}`}
+            >
+              Containers
+            </button>
+          )}
         </div>
 
         {msg && <p className="mb-4 rounded-xl bg-white p-3 text-sm font-semibold text-[#620b0b] shadow-sm">{msg}</p>}
@@ -199,6 +288,74 @@ export default function StockCountPage() {
 
         {loading || staffLoading ? (
           <p>Loading…</p>
+        ) : tab === 'containers' ? (
+          <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
+            <h2 className="text-lg font-semibold">Containers</h2>
+            <p className="mb-4 text-sm text-[#6b5a52]">
+              Weigh each <b>empty</b> tub or container once and add it here. Then, in Count → Set levels, choose which
+              container each item is kept in. When staff count, they weigh the full tub and the app takes the container’s
+              weight off.
+            </p>
+            <div className="mb-5 flex flex-wrap items-end gap-2">
+              <label className="text-sm">
+                Name
+                <input
+                  className={`${input} block w-56`}
+                  placeholder="e.g. White 2L deli tub"
+                  value={newBox.name}
+                  onChange={(e) => setNewBox((b) => ({ ...b, name: e.target.value }))}
+                />
+              </label>
+              <label className="text-sm">
+                Empty weight (g)
+                <input
+                  className={`${input} block w-32`}
+                  inputMode="decimal"
+                  value={newBox.weight}
+                  onChange={(e) => setNewBox((b) => ({ ...b, weight: e.target.value }))}
+                />
+              </label>
+              <button onClick={addContainer} className="rounded-xl bg-[#620b0b] px-4 py-2 font-bold text-white">
+                Add
+              </button>
+            </div>
+            {containers.length === 0 ? (
+              <p className="text-sm text-[#6b5a52]">No containers yet.</p>
+            ) : (
+              <ul className="divide-y divide-[#f1e9df]">
+                {containers.map((c) => {
+                  const used = items.filter((i) => i.container_id === c.id)
+                  return (
+                    <li key={c.id} className="flex flex-wrap items-center gap-3 py-3">
+                      <input
+                        className={`${input} w-56`}
+                        defaultValue={c.name}
+                        onBlur={(e) => e.target.value.trim() && e.target.value !== c.name && updateContainer(c, { name: e.target.value.trim() })}
+                      />
+                      <label className="flex items-center gap-1 text-sm">
+                        <input
+                          className={`${input} w-24 text-right`}
+                          inputMode="decimal"
+                          defaultValue={String(c.empty_weight_g)}
+                          onBlur={(e) => {
+                            const w = Number(e.target.value)
+                            if (!Number.isNaN(w) && w >= 0 && w !== Number(c.empty_weight_g)) updateContainer(c, { empty_weight_g: w })
+                          }}
+                        />
+                        g empty
+                      </label>
+                      <span className="flex-1 text-xs text-[#6b5a52]">
+                        {used.length ? `Used for: ${used.map((u) => u.name).join(', ')}` : 'Not used by any item yet'}
+                      </span>
+                      <button onClick={() => removeContainer(c)} className="text-sm text-red-700 underline">
+                        Remove
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </section>
         ) : tab === 'order' ? (
           <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
             {toOrder.length === 0 ? (
@@ -319,18 +476,45 @@ export default function StockCountPage() {
                                 onChange={(e) => setLevels((l) => ({ ...l, [i.id]: { ...l[i.id], location: e.target.value } }))}
                               />
                             </label>
+                            {isWeight(i.unit) && (
+                              <label>
+                                Container
+                                <select
+                                  className={`${input} block w-40`}
+                                  value={levels[i.id]?.container ?? ''}
+                                  onChange={(e) => setLevels((l) => ({ ...l, [i.id]: { ...l[i.id], container: e.target.value } }))}
+                                >
+                                  <option value="">None</option>
+                                  {containers.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.name} ({fmtQty(c.empty_weight_g)} g)
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            )}
                           </div>
                         ) : (
-                          <div className="flex items-center gap-2">
-                            <input
-                              className={`${input} w-28 text-right text-lg`}
-                              inputMode="decimal"
-                              placeholder="count"
-                              value={counts[i.id] ?? ''}
-                              onChange={(e) => setCounts((c) => ({ ...c, [i.id]: e.target.value }))}
-                            />
-                            <span className="w-14 text-sm text-[#6b5a52]">{i.unit}</span>
-                          </div>
+                          <CountCell
+                            item={i}
+                            containers={containers}
+                            count={counts[i.id] ?? ''}
+                            onCount={(v) => setCounts((c) => ({ ...c, [i.id]: v }))}
+                            weigh={weigh[i.id]}
+                            onWeigh={(patch) =>
+                              setWeigh((w) => ({ ...w, [i.id]: { ...(w[i.id] ?? { scale: '', tubs: '1', container: '' }), ...patch } }))
+                            }
+                            onStartWeigh={(container) => startWeigh(i, container)}
+                            onStopWeigh={() =>
+                              setWeigh((w) => {
+                                const n = { ...w }
+                                delete n[i.id]
+                                return n
+                              })
+                            }
+                            net={netFromScale(i)}
+                            inputClass={input}
+                          />
                         )}
                       </li>
                     ))}
@@ -359,4 +543,101 @@ export default function StockCountPage() {
 function toNum(v: string) {
   const n = Number(String(v ?? '').trim())
   return Number.isFinite(n) && n >= 0 ? n : 0
+}
+
+function CountCell({
+  item,
+  containers,
+  count,
+  onCount,
+  weigh,
+  onWeigh,
+  onStartWeigh,
+  onStopWeigh,
+  net,
+  inputClass,
+}: {
+  item: Item
+  containers: Container[]
+  count: string
+  onCount: (v: string) => void
+  weigh: Weigh | undefined
+  onWeigh: (patch: Partial<Weigh>) => void
+  onStartWeigh: (container: string) => void
+  onStopWeigh: () => void
+  net: { net: number; negative: boolean } | null
+  inputClass: string
+}) {
+  const weighable = isWeight(item.unit) && containers.length > 0
+
+  if (weigh?.container) {
+    const box = containers.find((c) => c.id === weigh.container)
+    return (
+      <div className="flex w-full flex-col gap-2 rounded-2xl bg-[#faf7f2] p-3 sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            className={`${inputClass} w-28 text-right text-lg`}
+            inputMode="decimal"
+            placeholder="scale"
+            autoFocus
+            value={weigh.scale}
+            onChange={(e) => onWeigh({ scale: e.target.value })}
+          />
+          <span className="text-sm text-[#6b5a52]">g on scale</span>
+          <select className={`${inputClass} text-sm`} value={weigh.container} onChange={(e) => onWeigh({ container: e.target.value })}>
+            {containers.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} ({fmtQty(c.empty_weight_g)} g)
+              </option>
+            ))}
+          </select>
+          <label className="flex items-center gap-1 text-sm">
+            ×
+            <input
+              className={`${inputClass} w-14 text-center`}
+              inputMode="numeric"
+              value={weigh.tubs}
+              onChange={(e) => onWeigh({ tubs: e.target.value })}
+            />
+            tubs
+          </label>
+        </div>
+        <div className="flex items-center justify-between gap-2 text-sm">
+          <span className={net?.negative ? 'font-semibold text-red-700' : 'font-semibold text-[#620b0b]'}>
+            {net
+              ? net.negative
+                ? 'Lighter than the empty tub — check the container or the number of tubs'
+                : `= ${fmtQty(net.net)} ${item.unit} of ${item.name.toLowerCase()} (tub${Number(weigh.tubs) > 1 ? 's' : ''} ${fmtQty(
+                    (box?.empty_weight_g ?? 0) * Math.max(0, Number(weigh.tubs || 1))
+                  )} g taken off)`
+              : 'Put the full tub on the scale and type the number'}
+          </span>
+          <button onClick={onStopWeigh} className="text-xs underline">
+            Type a number instead
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <input
+        className={`${inputClass} w-28 text-right text-lg`}
+        inputMode="decimal"
+        placeholder="count"
+        value={count}
+        onChange={(e) => onCount(e.target.value)}
+      />
+      <span className="w-14 text-sm text-[#6b5a52]">{item.unit}</span>
+      {weighable && (
+        <button
+          onClick={() => onStartWeigh(item.container_id || containers[0].id)}
+          className="rounded-xl border border-[#d9cbbd] bg-white px-3 py-2 text-sm"
+        >
+          ⚖️ Weigh in tub
+        </button>
+      )}
+    </div>
+  )
 }
