@@ -16,7 +16,7 @@ type Recipe = {
   prep_time_minutes: number | null
   shelf_life_days: number | null
   internal_notes: string | null
-  recipe_ingredients: { id: string; quantity: number; unit: string; notes: string | null; is_optional: boolean; inventory_items: { name: string } | null }[]
+  recipe_ingredients: { id: string; quantity: number; unit: string; notes: string | null; is_optional: boolean; display_amount: string | null; inventory_items: { name: string } | null }[]
   recipe_steps: { id: string; step_number: number; step_title: string | null; instruction: string; time_minutes: number | null; quality_note: string | null }[]
 }
 
@@ -45,7 +45,7 @@ export default function KitchenPage() {
         .from('recipes')
         .select(
           `id, name, recipe_type, category, yield_quantity, yield_unit, prep_time_minutes, shelf_life_days, internal_notes,
-           recipe_ingredients ( id, quantity, unit, notes, is_optional, inventory_items ( name ) ),
+           recipe_ingredients ( id, quantity, unit, notes, is_optional, display_amount, inventory_items ( name ) ),
            recipe_steps ( id, step_number, step_title, instruction, time_minutes, quality_note )`
         )
         .neq('recipe_type', 'drink')
@@ -159,8 +159,12 @@ export default function KitchenPage() {
                     {i.is_optional && <span className="ml-2 text-xs text-[#6b5a52]">(optional)</span>}
                     {i.notes && <span className="block text-xs text-[#6b5a52]">{i.notes}</span>}
                   </span>
-                  <span className="font-semibold text-[#620b0b]">
-                    {fmtQty(i.quantity * mult)} {i.unit}
+                  <span className="text-right font-semibold text-[#620b0b]">
+                    {i.display_amount
+                      ? mult === 1
+                        ? i.display_amount
+                        : `${i.display_amount} × ${mult === 0.5 ? '½' : mult}`
+                      : `${fmtQty(i.quantity * mult)} ${i.unit}`}
                   </span>
                 </li>
               ))}

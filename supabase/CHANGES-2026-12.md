@@ -29,3 +29,5 @@ Applied migrations (see Supabase → Database → Migrations):
   Green Tea, Rommana & Akka refreshers (Lemonade / Red Bull)
 - drink_photos — recipes.image_url + public "drink-photos" storage bucket (managers upload)
 - Bar is now recipe cards only: "Made it" removed, drinks no longer change stock
+- kitchen_recipes_loader_and_items — 24 new stock items for the kitchen; Log a batch skips "shown only" lines;
+  42 kitchen recipes loaded from "Ops app upload recipes" (17 existing updated, 25 added, incl. 11 new prep batches)
