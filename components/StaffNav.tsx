@@ -30,12 +30,13 @@ const sections: Section[] = [
   {
     href: '/stock-count',
     label: 'Stock',
-    match: ['/stock-count', '/inventory', '/waste-log', '/waste-dashboard', '/purchase-planner', '/costing'],
+    match: ['/stock-count', '/inventory', '/waste-log', '/waste-dashboard', '/purchase-planner', '/costing', '/purchases'],
     sub: [
       { href: '/stock-count', label: 'Count & order' },
       { href: '/waste-log', label: 'Log waste' },
       { href: '/inventory', label: 'Stock items' },
       { href: '/costing', label: 'Costs (managers)' },
+      { href: '/purchases', label: 'Receipts (managers)' },
     ],
   },
   { href: '/catering-orders', label: 'Catering', match: ['/catering-orders'] },

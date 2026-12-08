@@ -54,3 +54,9 @@ Applied migrations (see Supabase → Database → Migrations):
 
 ## item_buy_packs
 - RPC item_buy_packs(): for each item, how many counting units one purchase pack gives (e.g. Costco 500 cups = 20 bags of 25), plus the price. Used by the order list.
+
+## purchases_and_receipts
+- purchases (store, date, subtotal/tax/total, payment, receipt photo path, draft|saved) and purchase_lines (description, stock item, category, qty, unit, paid, update_price, add_to_stock). Managers only (RLS).
+- Private storage bucket `receipts`, managers only.
+- save_purchase(id): marks saved; for ticked lines sets the item's price (+ source) and/or adds the quantity to stock (inventory_logs action 'purchase').
+- /api/receipts/scan reads the photo with Vercel AI Gateway (model anthropic/claude-haiku-5.5, override with RECEIPT_MODEL env).
