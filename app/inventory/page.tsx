@@ -1,6 +1,8 @@
 'use client'
 
 import StaffNav from '@/components/StaffNav'
+import UnitFields from '@/components/UnitFields'
+import { packText } from '@/lib/units'
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { createClient } from '@/utils/supabase/client'
@@ -50,25 +52,6 @@ const categories = [
   'packaging supply',
   'retail service item',
   'cleaning supply',
-]
-
-const unitOptions = [
-  'ml',
-  'L',
-  'g',
-  'kg',
-  'lb',
-  'oz',
-  'piece',
-  'bag',
-  'box',
-  'tray',
-  'slice',
-  'jar',
-  'bottle',
-  'pan',
-  'batch',
-  'serving',
 ]
 
 export default function InventoryPage() {
@@ -448,9 +431,10 @@ export default function InventoryPage() {
   }
 
   function getEquivalentText(item: InventoryItem) {
-    if (!item.package_size || !item.package_size_unit) return null
-    const total = Number(item.current_quantity) * Number(item.package_size)
-    return `${total} ${item.package_size_unit}`
+    const pack = packText(item.unit, item.package_size, item.package_size_unit)
+    if (!pack) return null
+    const total = Math.round(Number(item.current_quantity) * Number(item.package_size) * 100) / 100
+    return `${total} ${item.package_size_unit} (${pack})`
   }
 
   return (
@@ -501,19 +485,6 @@ export default function InventoryPage() {
                 required
               />
 
-              <select
-                value={unit}
-                onChange={(e) => setUnit(e.target.value)}
-                className="rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
-                required
-              >
-                <option value="">Select Unit</option>
-                {unitOptions.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
 
               <select
                 value={supplierId}
@@ -540,32 +511,15 @@ export default function InventoryPage() {
             </div>
 
             <div className="grid gap-3 md:grid-cols-2">
-              <input
-                placeholder="Package size (optional)"
-                type="number"
-                step="0.01"
-                value={packageSize}
-                onChange={(e) => setPackageSize(e.target.value)}
-                className="rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
+              <UnitFields
+                unit={unit}
+                setUnit={setUnit}
+                size={packageSize}
+                setSize={setPackageSize}
+                sizeUnit={packageSizeUnit}
+                setSizeUnit={setPackageSizeUnit}
               />
-
-              <select
-                value={packageSizeUnit}
-                onChange={(e) => setPackageSizeUnit(e.target.value)}
-                className="rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
-              >
-                <option value="">Select package size unit</option>
-                {unitOptions.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
             </div>
-
-            <p className="text-xs text-[#6b5a52]">
-              Example: 5 bags of 5 kg coffee beans = current quantity 5, unit bag, package size 5, package size unit kg.
-            </p>
 
             <button
               type="submit"
@@ -851,22 +805,6 @@ export default function InventoryPage() {
                   </select>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-sm text-[#6b5a52]">Purchase Unit</label>
-                  <select
-                    value={editUnit}
-                    onChange={(e) => setEditUnit(e.target.value)}
-                    className="w-full rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
-                    required
-                  >
-                    <option value="">Select Unit</option>
-                    {unitOptions.map((item) => (
-                      <option key={item} value={item}>
-                        {item}
-                      </option>
-                    ))}
-                  </select>
-                </div>
 
                 <div>
                   <label className="mb-1 block text-sm text-[#6b5a52]">Supplier</label>
@@ -896,32 +834,14 @@ export default function InventoryPage() {
                   />
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-sm text-[#6b5a52]">Package Unit Quantity</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={editPackageSize}
-                    onChange={(e) => setEditPackageSize(e.target.value)}
-                    className="w-full rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-sm text-[#6b5a52]">Package Unit</label>
-                  <select
-                    value={editPackageSizeUnit}
-                    onChange={(e) => setEditPackageSizeUnit(e.target.value)}
-                    className="w-full rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
-                  >
-                    <option value="">Select package size unit</option>
-                    {unitOptions.map((item) => (
-                      <option key={item} value={item}>
-                        {item}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <UnitFields
+                  unit={editUnit}
+                  setUnit={setEditUnit}
+                  size={editPackageSize}
+                  setSize={setEditPackageSize}
+                  sizeUnit={editPackageSizeUnit}
+                  setSizeUnit={setEditPackageSizeUnit}
+                />
               </div>
 
               <div className="rounded-2xl bg-[#faf7f2] p-4">
@@ -971,27 +891,12 @@ export default function InventoryPage() {
     required
   />
 
-  <select
-    value={editUnit}
-    onChange={(e) => setEditUnit(e.target.value)}
-    className="w-40 rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
-  >
-    <option value="">Unit</option>
-    {unitOptions.map((item) => (
-      <option key={item} value={item}>
-        {item}
-      </option>
-    ))}
-  </select>
+  <span className="flex w-40 items-center rounded-2xl bg-white px-4 py-3 text-sm text-[#6b5a52]">{editUnit || 'unit'}</span>
 </div>
 
                 <p className="mt-2 text-xs text-[#6b5a52]">
                   Current stored quantity: {selectedItem.current_quantity} {selectedItem.unit}
-                  {selectedItem.package_size && selectedItem.package_size_unit
-                    ? ` • Equivalent: ${
-                        Number(selectedItem.current_quantity) * Number(selectedItem.package_size)
-                      } ${selectedItem.package_size_unit}`
-                    : ''}
+                  {getEquivalentText(selectedItem) ? ` • about ${getEquivalentText(selectedItem)}` : ''}
                 </p>
               </div>
 

@@ -5,6 +5,7 @@ import { createClient } from '@/utils/supabase/client'
 import StaffNav from '@/components/StaffNav'
 import { useStaff } from '@/lib/useStaff'
 import { fmtQty } from '@/lib/ops'
+import { packText } from '@/lib/units'
 
 type Item = {
   id: string
@@ -16,6 +17,8 @@ type Item = {
   reorder_level: number
   storage_location: string | null
   container_id: string | null
+  package_size: number | null
+  package_size_unit: string | null
   stock_group: string | null
   suppliers: { name: string } | null
 }
@@ -74,7 +77,7 @@ export default function StockCountPage() {
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from('inventory_items')
-      .select('id, name, category, unit, current_quantity, par_level, reorder_level, storage_location, container_id, stock_group, suppliers(name)')
+      .select('id, name, category, unit, current_quantity, par_level, reorder_level, storage_location, container_id, stock_group, package_size, package_size_unit, suppliers(name)')
       .eq('is_active', true)
       .order('name')
     if (error) setMsg(error.message)
@@ -525,6 +528,7 @@ export default function StockCountPage() {
                           </p>
                           <p className="text-xs text-[#6b5a52]">
                             on record: {fmtQty(i.current_quantity)} {i.unit}
+                            {packText(i.unit, i.package_size, i.package_size_unit) ? ` · ${packText(i.unit, i.package_size, i.package_size_unit)}` : ''}
                           </p>
                         </div>
                         {editLevels ? (

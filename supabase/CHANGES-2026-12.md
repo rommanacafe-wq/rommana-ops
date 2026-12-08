@@ -39,3 +39,9 @@ Applied migrations (see Supabase → Database → Migrations):
 - `monthly_expenses` (name, amount, kind wages|overhead|ingredients, sort_order) — managers only. Seeded: Rent 5000, Wages 5000, Stock 2000, plus empty lines for utilities, internet, POS, devices, insurance, cleaning, repairs.
 - `cost_settings` (single row id=1, monthly_sales) — managers only.
 - Costs page shares wages + overhead out by price: share = price × (monthly wages or overhead ÷ monthly sales).
+
+## stock_units_cleanup
+- is_container_unit / unit_group understand sleeve, case, carton, jug, block, bunch, tub, roll, pack, can, bottle (+ plurals).
+- set_cost_from_price also recalculates when unit or pack size changes.
+- Units fixed (stock converted): tea bags, creamer (pc), half & half / whipping cream (carton 1 L), milk (jug 4 L), evaporated milk (can 354 ml), condensed milk (can 396 g), sparkling water (can 355 ml, $15.99/24), eshta (can), akawi (block 920 g), butter (block 454 g), cream cheese & nutella (tub 3 kg), sugar/flour/semolina/yogurt/tomato/mozzarella/olives (kg), syrups/purées/sauces/oils (bottle or jug with size), paper towels/toilet paper/parchment/wax/grease-proof (roll), napkins (pack).
+- Removed meaningless pack sizes on items not counted in packs. All costs recomputed.
