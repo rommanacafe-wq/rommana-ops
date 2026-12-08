@@ -78,3 +78,10 @@ Applied migrations (see Supabase → Database → Migrations):
 
 ## cost_settings sales levels
 - cost_settings.low_sales and goal_sales added (slow $10k, typical $12.5k, goal $25k).
+
+## Square sales sync (2026-12-08)
+- Tables: `square_sales_lines` (one row per sold line, net = gross − discounts, before tax), `square_item_map` (Square item/variation/option → recipe + size, or "not a recipe"), `square_sync_state`, `app_secret_hashes`.
+- Functions: `square_ingest(secret, lines, last_closed_at)` (called by `/api/square/sync-sales`, checks the SHA-256 of `SQUARE_SYNC_SECRET`), `square_sync_info`, `_square_match`, `_square_size`, `_square_rematch`, `_square_apply_stock`, manager RPCs `save_square_match`, `square_sales_summary`, `square_unmatched`.
+- Stock: only sales closed after `square_sync_state.stock_from` (go-live) are taken out of stock. Drinks deduct their recipe for the size; per-piece items deduct recipe ÷ yield; recipes with a logged batch in the last 60 days and tray/cake/batch yields are skipped (counted at production). Refunds are not added back.
+- Schedule: pg_cron job `square-sales-sync` calls the route every 30 min during the day; Vercel cron once a day as a backup. The route skips if it ran in the last 10 min.
+- ~120 Square item/option combinations pre-matched to recipes.
