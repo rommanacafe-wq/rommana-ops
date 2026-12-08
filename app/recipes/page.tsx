@@ -3,6 +3,7 @@
 import StaffNav from '@/components/StaffNav'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { amountInItemUnits } from '@/lib/units'
 import { createClient } from '@/utils/supabase/client'
 
 type InventoryItem = {
@@ -112,6 +113,7 @@ export default function RecipesPage() {
 
   const [recipes, setRecipes] = useState<Recipe[]>([])
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([])
+  const [unitCosts, setUnitCosts] = useState<Record<string, number>>({})
   const [loading, setLoading] = useState(true)
   const [pageError, setPageError] = useState('')
   const [message, setMessage] = useState('')
@@ -200,6 +202,13 @@ export default function RecipesPage() {
 
       setRecipes((recipesData as Recipe[]) ?? [])
       setInventoryItems((inventoryData as InventoryItem[]) ?? [])
+      supabase.rpc('item_unit_costs').then(({ data }) => {
+        const m: Record<string, number> = {}
+        ;((data as { id: string; unit_cost: number | null }[]) ?? []).forEach((r) => {
+          if (r.unit_cost != null) m[r.id] = Number(r.unit_cost)
+        })
+        setUnitCosts(m)
+      })
     } catch (error) {
       setPageError(
         error instanceof Error ? error.message : 'Failed to load recipes page.'
@@ -412,66 +421,25 @@ export default function RecipesPage() {
     return null
   }
 
+  // Cost of using `quantityUsed unit` of an item: converts to the item's own unit (e.g. g → tub),
+  // then uses the same cost per unit as the Costs page (made-in-house items costed from their recipe).
   function getIngredientUsageCost(
-  inventoryItem: InventoryItem | undefined,
-  quantityUsed: string,
-  usageUnit?: string
-) {
-  if (!inventoryItem) return null
-
-  const qtyUsed = Number(quantityUsed)
-
-  if (Number.isNaN(qtyUsed)) {
-    return null
-  }
-
-  // Prep batches use direct unit cost
-  if (
-    inventoryItem.cost_per_unit !== null &&
-    inventoryItem.cost_per_unit !== undefined &&
-    Number(inventoryItem.cost_per_unit) > 0
+    inventoryItem: InventoryItem | undefined,
+    quantityUsed: string,
+    usageUnit?: string
   ) {
-    return qtyUsed * Number(inventoryItem.cost_per_unit)
+    if (!inventoryItem) return null
+    const qtyUsed = Number(quantityUsed)
+    if (Number.isNaN(qtyUsed)) return null
+    const unitCost = unitCosts[inventoryItem.id] ?? Number(inventoryItem.cost_per_unit)
+    if (!unitCost || unitCost <= 0) return null
+    const amt = amountInItemUnits(
+      { unit: inventoryItem.unit ?? '', package_size: inventoryItem.package_size, package_size_unit: inventoryItem.package_size_unit },
+      qtyUsed,
+      usageUnit || inventoryItem.unit
+    )
+    return amt === null ? null : amt * unitCost
   }
-
-  // Existing inventory logic
-  const cost = Number(inventoryItem.cost)
-  const recipeUnit = usageUnit || inventoryItem.unit || ''
-
-  const usablePurchased = getUsablePurchasedQuantity(inventoryItem)
-
-  if (
-    !usablePurchased ||
-    Number.isNaN(cost) ||
-    usablePurchased.quantity <= 0
-  ) {
-    return null
-  }
-
-  if (!areUnitsCompatible(usablePurchased.unit, recipeUnit)) {
-    return null
-  }
-
-  const normalizedPurchaseQuantity = normalizeToBaseUnit(
-    usablePurchased.quantity,
-    usablePurchased.unit
-  )
-
-  const normalizedUsageQuantity = normalizeToBaseUnit(
-    qtyUsed,
-    recipeUnit
-  )
-
-  if (
-    normalizedPurchaseQuantity === null ||
-    normalizedUsageQuantity === null ||
-    normalizedPurchaseQuantity <= 0
-  ) {
-    return null
-  }
-
-  return (cost / normalizedPurchaseQuantity) * normalizedUsageQuantity
-}
 
   function getRecipeTotalCost(rows: IngredientRow[]) {
     return rows.reduce((sum, row) => {

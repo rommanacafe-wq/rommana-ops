@@ -71,3 +71,7 @@ Applied migrations (see Supabase → Database → Migrations):
 ## waste_reasons_and_log_waste
 - waste_reason enum: added made_incorrectly, customer_remake, quality_issue, end_of_day (the Log waste page used these and saving failed).
 - log_waste(item, qty, unit, reason, notes): logs waste in the item's own unit (converts e.g. 500 ml → 0.125 jug) and takes it off stock (inventory_logs action 'waste').
+
+## item_unit_costs_rpc
+- refresh_prep_costs(): sets made-in-house items' cost_per_unit from their recipe (they had gone stale).
+- item_unit_costs(): real cost per counting unit for every item; used by Edit recipes.
