@@ -60,3 +60,7 @@ Applied migrations (see Supabase → Database → Migrations):
 - Private storage bucket `receipts`, managers only.
 - save_purchase(id): marks saved; for ticked lines sets the item's price (+ source) and/or adds the quantity to stock (inventory_logs action 'purchase').
 - /api/receipts/scan reads the photo with Vercel AI Gateway (model anthropic/claude-haiku-5.5, override with RECEIPT_MODEL env).
+
+## purchase_tax_tracking
+- suppliers.charges_hst (Hale = false) and suppliers.hst_number; purchases.hst_number.
+- Scanner reads the store's GST/HST number, saves it on the store, and sets HST to 0 for stores that don't charge it.

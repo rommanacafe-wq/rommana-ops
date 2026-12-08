@@ -20,6 +20,7 @@ type Header = {
   receipt_path: string | null
   status: 'draft' | 'saved'
   notes: string | null
+  hst_number: string | null
 }
 type Line = {
   key: string
@@ -47,7 +48,7 @@ export default function PurchasePage() {
   const [h, setH] = useState<Header | null>(null)
   const [lines, setLines] = useState<Line[]>([])
   const [items, setItems] = useState<Item[]>([])
-  const [sups, setSups] = useState<{ id: string; name: string }[]>([])
+  const [sups, setSups] = useState<{ id: string; name: string; charges_hst: boolean; hst_number: string | null }[]>([])
   const [photo, setPhoto] = useState<string | null>(null)
   const [showPhoto, setShowPhoto] = useState(false)
   const [busy, setBusy] = useState('')
@@ -58,7 +59,7 @@ export default function PurchasePage() {
       supabase.from('purchases').select('*').eq('id', id).single(),
       supabase.from('purchase_lines').select('*').eq('purchase_id', id).order('line_no'),
       supabase.from('inventory_items').select('id, name, unit, stock_group').eq('is_active', true).neq('category', 'prep_batch').order('name'),
-      supabase.from('suppliers').select('id, name').order('name'),
+      supabase.from('suppliers').select('id, name, charges_hst, hst_number').order('name'),
     ])
     if (error) return setMsg(error.message)
     setH(p as Header)
@@ -78,7 +79,7 @@ export default function PurchasePage() {
     setItems(((it as Item[]) ?? []).filter((i) => i.name !== 'Water'))
     const main = ['A1', 'Costco Business', 'Wholesale Club', 'Ammar']
     setSups(
-      ((sp as { id: string; name: string }[]) ?? []).sort(
+      ((sp as { id: string; name: string; charges_hst: boolean; hst_number: string | null }[]) ?? []).sort(
         (a, b) => (main.indexOf(a.name) + 1 || 99) - (main.indexOf(b.name) + 1 || 99) || a.name.localeCompare(b.name)
       )
     )
@@ -111,6 +112,7 @@ export default function PurchasePage() {
         tax: h.tax,
         total: h.total,
         payment_method: h.payment_method,
+        hst_number: h.hst_number,
         notes: h.notes,
       })
       .eq('id', h.id)
@@ -244,7 +246,15 @@ export default function PurchasePage() {
                 <select
                   className={field}
                   value={h.supplier_id ?? ''}
-                  onChange={(e) => setH({ ...h, supplier_id: e.target.value || null })}
+                  onChange={(e) => {
+                    const sp = sups.find((s) => s.id === e.target.value)
+                    setH({
+                      ...h,
+                      supplier_id: e.target.value || null,
+                      tax: sp && !sp.charges_hst ? 0 : h.tax,
+                      hst_number: h.hst_number || sp?.hst_number || null,
+                    })
+                  }}
                 >
                   <option value="">— {h.store_name || 'pick a store'} —</option>
                   {sups.map((s) => (
@@ -265,6 +275,15 @@ export default function PurchasePage() {
                   value={h.payment_method ?? ''}
                   placeholder="Visa, debit, cash…"
                   onChange={(e) => setH({ ...h, payment_method: e.target.value || null })}
+                />
+              </label>
+              <label className="text-sm">
+                Store’s HST #
+                <input
+                  className={field}
+                  value={h.hst_number ?? ''}
+                  placeholder="on the receipt, e.g. 12345 6789 RT0001"
+                  onChange={(e) => setH({ ...h, hst_number: e.target.value || null })}
                 />
               </label>
               <div className="flex items-end gap-2">
@@ -291,6 +310,9 @@ export default function PurchasePage() {
                 </label>
               ))}
               <div className="self-end text-sm text-[#6b5a52]">
+                {sups.find((s) => s.id === h.supplier_id)?.charges_hst === false && (
+                  <span className="mb-1 block font-semibold text-green-800">This store doesn’t charge HST.</span>
+                )}
                 Lines add up to <b>{money(linesTotal)}</b>
                 {h.subtotal != null && Math.abs(Number(h.subtotal) - linesTotal) > 0.05 && (
                   <span className="block font-semibold text-amber-700">
