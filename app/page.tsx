@@ -1,5 +1,9 @@
-import { redirect } from "next/navigation";
+import { redirect } from 'next/navigation'
+import { createClient } from '@/utils/supabase/server'
 
-export default function HomePage() {
-  redirect("/login");
+// Signed in → straight to Home; otherwise the login page.
+export default async function HomePage() {
+  const supabase = await createClient()
+  const { data } = await supabase.auth.getUser()
+  redirect(data.user ? '/dashboard' : '/login')
 }

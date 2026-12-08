@@ -219,8 +219,8 @@ export default function ShiftPage() {
             )}
           </div>
 
-          {/* Shift notes */}
-          <div>
+          {/* Shift notes — first on phones so handover notes are seen before the checklists */}
+          <div className="order-first lg:order-none">
             <TodaysPush isManager={isManager} />
             <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
               <h2 className="text-lg font-semibold">Shift notes</h2>

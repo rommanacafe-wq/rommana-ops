@@ -67,3 +67,7 @@ Applied migrations (see Supabase → Database → Migrations):
 
 ## daily_push_tips (+v2)
 - daily_push(date): staff-readable selling tips — upsize (cups), drink of the day, add-on food ≤$8, tea pots for groups, use up prep batches in stock, go easy on items whose (non-packaging) ingredients are low. Ranked by contribution = price×0.974 − ingredients; rotates daily.
+
+## waste_reasons_and_log_waste
+- waste_reason enum: added made_incorrectly, customer_remake, quality_issue, end_of_day (the Log waste page used these and saving failed).
+- log_waste(item, qty, unit, reason, notes): logs waste in the item's own unit (converts e.g. 500 ml → 0.125 jug) and takes it off stock (inventory_logs action 'waste').

@@ -3,6 +3,8 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/utils/supabase/server'
 import ProfileMenu from '@/components/ProfileMenu'
 import DashboardOpsPanel from '@/components/DashboardOpsPanel'
+import TodaysPush from '@/components/TodaysPush'
+import { fmtQty } from '@/lib/ops'
 
 export default async function DashboardPage() {
   const supabase = await createClient()
@@ -75,7 +77,7 @@ export default async function DashboardPage() {
 
 
   return (
-    <main className="min-h-screen bg-[#f7f1e8] p-8">
+    <main className="min-h-screen bg-[#f7f1e8] p-4 md:p-8">
       <div className="mx-auto max-w-6xl">
         {/* Header */}
         <div className="mb-8 rounded-3xl bg-[#620b0b] p-8 text-white shadow-sm">
@@ -151,6 +153,9 @@ export default async function DashboardPage() {
           </Link>
         </div>
 
+        {/* What to sell today */}
+        <TodaysPush isManager={profile?.role === 'admin' || profile?.role === 'manager'} />
+
         {/* Announcements + SOPs */}
         <DashboardOpsPanel />
 
@@ -167,7 +172,7 @@ export default async function DashboardPage() {
             </div>
 
             <Link
-              href="/stock-count"
+              href="/stock-count?tab=order"
               className="rounded-xl bg-[#620b0b] px-4 py-2 text-sm font-bold text-white"
             >
               Order list
@@ -191,7 +196,7 @@ export default async function DashboardPage() {
                       {item.name}
                     </p>
                     <p className="text-sm text-[#6b5a52]">
-                      {item.current_quantity} {item.unit} remaining
+                      {fmtQty(Number(item.current_quantity))} {item.unit} left
                     </p>
                   </div>
 
