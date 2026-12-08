@@ -239,7 +239,7 @@ export default function WasteDashboardPage() {
                     key={reason}
                     className="flex items-center justify-between rounded-2xl bg-[#faf7f2] px-4 py-3"
                   >
-                    <p className="font-semibold">{reason}</p>
+                    <p className="font-semibold capitalize">{reason.replace(/_/g, " ")}</p>
                     <p className="font-bold text-[#620b0b]">{count}</p>
                   </div>
                 ))

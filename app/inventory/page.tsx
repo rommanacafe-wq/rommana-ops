@@ -72,6 +72,7 @@ export default function InventoryPage() {
   const [packageSize, setPackageSize] = useState('')
   const [packageSizeUnit, setPackageSizeUnit] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [showAdd, setShowAdd] = useState(false)
 
   const [selectedItem, setSelectedItem] = useState<InventoryItem | null>(null)
   const [editName, setEditName] = useState('')
@@ -438,19 +439,29 @@ export default function InventoryPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#f7f1e8] p-8">
+    <main className="min-h-screen bg-[#f7f1e8] p-4 md:p-8">
       <div className="mx-auto max-w-7xl"><StaffNav /></div>
       <div className="mx-auto max-w-7xl">
         <div className="mb-6">
           <p className="mb-2 text-sm uppercase tracking-[0.2em] text-[#620b0b]">
             Rommana Ops
           </p>
-          <h1 className="text-3xl font-semibold text-[#2a1a1a]">Inventory</h1>
+          <h1 className="text-3xl font-semibold text-[#2a1a1a]">Stock items</h1>
+          <p className="mt-1 text-sm text-[#6b5a52]">Every item we stock. Tap one to change its unit, source or amount.</p>
         </div>
 
+        <button
+          type="button"
+          onClick={() => setShowAdd((v) => !v)}
+          className={`mb-4 rounded-2xl px-5 py-3 font-semibold ${showAdd ? 'border border-[#d9cbbd] bg-white' : 'bg-[#620b0b] text-white'}`}
+        >
+          {showAdd ? 'Close' : '+ New stock item'}
+        </button>
+
+        {showAdd ? (
         <div className="mb-6 rounded-3xl border border-[#e7ddd1] bg-white p-6 shadow-sm">
           <h2 className="mb-4 text-lg font-semibold text-[#2a1a1a]">
-            Add Inventory Item
+            New stock item
           </h2>
 
           <form onSubmit={handleAddItem} className="space-y-4">
@@ -536,6 +547,7 @@ export default function InventoryPage() {
             </div>
           ) : null}
         </div>
+        ) : null}
 
         <div className="mb-4 flex flex-wrap gap-3">
           <input

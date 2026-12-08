@@ -108,6 +108,12 @@ export default function StockCountPage() {
     if (!staffLoading) load()
   }, [staffLoading, load])
 
+  // open a tab straight from a link, e.g. /stock-count?tab=order
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get('tab')
+    if (t === 'order' || t === 'count') setTab(t)
+  }, [])
+
   const isLow = (i: Item) => Number(i.reorder_level) > 0 && Number(i.current_quantity) <= Number(i.reorder_level)
   const noLevels = items.filter((i) => !Number(i.reorder_level)).length
 

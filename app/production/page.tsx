@@ -178,6 +178,8 @@ export default function ProductionPage() {
           yield_quantity,
           yield_unit
         `)
+        .eq('is_active', true)
+        .neq('recipe_type', 'drink')
         .order('name', { ascending: true })
 
       if (error) {
@@ -424,17 +426,17 @@ export default function ProductionPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#f7f1e8] p-8">
+    <main className="min-h-screen bg-[#f7f1e8] p-4 md:p-8">
       <div className="mx-auto max-w-7xl"><StaffNav /></div>
       <div className="mx-auto max-w-7xl">
         <div className="mb-6">
           <p className="mb-2 text-sm uppercase tracking-[0.2em] text-[#620b0b]">
             Rommana Ops
           </p>
-          <h1 className="text-3xl font-semibold text-[#2a1a1a]">Production</h1>
+          <h1 className="text-3xl font-semibold text-[#2a1a1a]">Log a batch</h1>
           <p className="mt-2 text-sm text-[#6b5a52]">
-            Select a recipe, enter how many batches you are making, preview usage,
-            then deduct ingredients from inventory.
+            Made something in the kitchen? Pick it, say how many batches, check the ingredients below, then press
+            <b> Log batch</b>. The ingredients come off stock, and prep batches (dough, fillings…) are added to stock.
           </p>
         </div>
 
@@ -442,25 +444,40 @@ export default function ProductionPage() {
           <div className="grid gap-4 md:grid-cols-3">
             <div>
               <label className="mb-2 block text-sm font-medium text-[#2a1a1a]">
-                Select recipe
+                What did you make?
               </label>
               <select
                 value={selectedRecipeId}
                 onChange={(e) => handleRecipeChange(e.target.value)}
                 className="w-full rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
               >
-                <option value="">Choose a recipe</option>
-                {recipes.map((recipe) => (
-                  <option key={recipe.id} value={recipe.id}>
-                    {recipe.name}
-                  </option>
-                ))}
+                <option value="">Choose…</option>
+                {(
+                  [
+                    ['prep_batch', 'Prep batches (doughs, fillings, bases)'],
+                    ['food', 'Menu items'],
+                    ['dessert', 'Desserts'],
+                    ['catering_tray', 'Catering trays'],
+                    ['event_prep_item', 'Event prep'],
+                  ] as const
+                ).map(([t, label]) => {
+                  const list = recipes.filter((r) => r.recipe_type === t)
+                  return list.length ? (
+                    <optgroup key={t} label={label}>
+                      {list.map((recipe) => (
+                        <option key={recipe.id} value={recipe.id}>
+                          {recipe.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null
+                })}
               </select>
             </div>
 
             <div>
               <label className="mb-2 block text-sm font-medium text-[#2a1a1a]">
-                Production quantity
+                How many batches?
               </label>
               <input
                 type="number"
@@ -485,13 +502,13 @@ export default function ProductionPage() {
                 }
                 className="w-full rounded-2xl bg-[#620b0b] px-5 py-3 text-white disabled:opacity-60"
               >
-                {submitting ? 'Producing...' : 'Produce Batch'}
+                {submitting ? 'Saving…' : 'Log batch'}
               </button>
             </div>
 
             <div className="md:col-span-3">
               <label className="mb-2 block text-sm font-medium text-[#2a1a1a]">
-                Production notes
+                Notes (optional)
               </label>
               <textarea
                 value={productionNotes}
@@ -506,11 +523,9 @@ export default function ProductionPage() {
           {selectedRecipe ? (
             <div className="mt-4 rounded-2xl bg-[#faf7f2] px-4 py-3 text-sm text-[#2a1a1a]">
               <span className="font-medium">{selectedRecipe.name}</span>
-              {' • '}
-              {selectedRecipe.recipe_type}
               {selectedRecipe.category ? ` • ${selectedRecipe.category}` : ''}
               {' • '}
-              Yield: {selectedRecipe.yield_quantity} {selectedRecipe.yield_unit}
+              1 batch makes {Number(selectedRecipe.yield_quantity)} {selectedRecipe.yield_unit}
             </div>
           ) : null}
 
@@ -535,7 +550,7 @@ export default function ProductionPage() {
 
         {selectedRecipe && recipeSteps.length > 0 ? (
           <div className="mb-6 rounded-3xl border border-[#e7ddd1] bg-white p-6 shadow-sm">
-            <h2 className="text-lg font-semibold text-[#2a1a1a]">Recipe Steps</h2>
+            <h2 className="text-lg font-semibold text-[#2a1a1a]">Steps</h2>
             <div className="mt-4 space-y-3">
               {recipeSteps.map((step) => (
                 <div
@@ -556,7 +571,7 @@ export default function ProductionPage() {
 
         <div className="overflow-hidden rounded-3xl border border-[#e7ddd1] bg-white shadow-sm">
           <div className="border-b border-[#f0e7dc] px-6 py-4">
-            <h2 className="text-lg font-semibold text-[#2a1a1a]">Production Preview</h2>
+            <h2 className="text-lg font-semibold text-[#2a1a1a]">Ingredients this will use</h2>
           </div>
 
           <table className="w-full border-collapse">

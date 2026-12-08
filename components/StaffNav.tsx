@@ -2,12 +2,14 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
+import { useEffect, useState } from 'react'
+import { createClient } from '@/utils/supabase/client'
 
 type Section = {
   href: string
   label: string
   match: string[]
-  sub?: { href: string; label: string }[]
+  sub?: { href: string; label: string; managers?: boolean }[]
 }
 
 // One menu for the whole app. Each section can have a second row of tabs, so
@@ -24,7 +26,7 @@ const sections: Section[] = [
       { href: '/kitchen', label: 'Recipes' },
       { href: '/production', label: 'Log a batch' },
       { href: '/production-history', label: 'Batch history' },
-      { href: '/recipes', label: 'Edit recipes' },
+      { href: '/recipes', label: 'Edit recipes', managers: true },
     ],
   },
   {
@@ -35,8 +37,8 @@ const sections: Section[] = [
       { href: '/stock-count', label: 'Count & order' },
       { href: '/waste-log', label: 'Log waste' },
       { href: '/inventory', label: 'Stock items' },
-      { href: '/costing', label: 'Costs (managers)' },
-      { href: '/purchases', label: 'Receipts (managers)' },
+      { href: '/costing', label: 'Costs', managers: true },
+      { href: '/purchases', label: 'Receipts', managers: true },
     ],
   },
   { href: '/catering-orders', label: 'Catering', match: ['/catering-orders'] },
@@ -46,8 +48,28 @@ function matches(pathname: string, prefix: string) {
   return pathname === prefix || pathname.startsWith(prefix + '/')
 }
 
+// Remember the role for the whole visit so the menu doesn't flicker between pages.
+let cachedRole: string | null = null
+
+function useRole() {
+  const [role, setRole] = useState<string | null>(cachedRole)
+  useEffect(() => {
+    if (cachedRole) return
+    const supabase = createClient()
+    supabase.auth.getUser().then(async ({ data }) => {
+      if (!data.user) return
+      const { data: p } = await supabase.from('profiles').select('role').eq('id', data.user.id).single()
+      cachedRole = p?.role ?? 'staff'
+      setRole(cachedRole)
+    })
+  }, [])
+  return role
+}
+
 export default function StaffNav() {
   const pathname = usePathname() || ''
+  const role = useRole()
+  const isManager = role === 'admin' || role === 'manager'
   const current = sections.find((s) => s.match.some((m) => matches(pathname, m)))
 
   return (
@@ -70,7 +92,7 @@ export default function StaffNav() {
       </nav>
       {current?.sub && (
         <div className="mt-2 flex gap-2 overflow-x-auto">
-          {current.sub.map((t) => {
+          {current.sub.filter((t) => !t.managers || isManager).map((t) => {
             const active = matches(pathname, t.href)
             return (
               <Link
