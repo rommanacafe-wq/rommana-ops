@@ -64,3 +64,6 @@ Applied migrations (see Supabase → Database → Migrations):
 ## purchase_tax_tracking
 - suppliers.charges_hst (Hale = false) and suppliers.hst_number; purchases.hst_number.
 - Scanner reads the store's GST/HST number, saves it on the store, and sets HST to 0 for stores that don't charge it.
+
+## daily_push_tips (+v2)
+- daily_push(date): staff-readable selling tips — upsize (cups), drink of the day, add-on food ≤$8, tea pots for groups, use up prep batches in stock, go easy on items whose (non-packaging) ingredients are low. Ranked by contribution = price×0.974 − ingredients; rotates daily.
