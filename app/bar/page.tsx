@@ -174,25 +174,17 @@ export default function BarPage() {
             {visible.length === 0 ? 'No drinks set up yet — ask a manager.' : 'No drinks match.'}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
             {filtered.map((d) => {
               const lk = look(d.category)
               return (
                 <button
                   key={d.id}
                   onClick={() => open(d)}
-                  className="relative overflow-hidden rounded-3xl border border-[#e7ddd1] bg-white text-left shadow-sm transition active:scale-[0.98] hover:shadow-md"
+                  className={`relative flex min-h-[76px] items-center gap-3 rounded-2xl border border-[#e7ddd1] px-3 py-3 text-left shadow-sm transition active:scale-[0.98] hover:shadow-md ${lk.bg}`}
                 >
-                  {d.image_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={d.image_url} alt={d.name} className="aspect-square w-full object-cover" loading="lazy" />
-                  ) : (
-                    <div className={`flex aspect-square w-full items-center justify-center text-6xl ${lk.bg}`}>{lk.emoji}</div>
-                  )}
-                  <div className="p-3">
-                    <p className="text-[11px] uppercase tracking-[0.15em] text-[#620b0b]">{d.category || 'Drink'}</p>
-                    <p className="text-lg font-semibold leading-tight text-[#2a1a1a]">{d.name}</p>
-                  </div>
+                  <span className="text-2xl leading-none">{lk.emoji}</span>
+                  <span className="text-base font-semibold leading-tight text-[#2a1a1a]">{d.name}</span>
                   {!d.show_on_bar && (
                     <span className="absolute right-2 top-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                       HIDDEN
