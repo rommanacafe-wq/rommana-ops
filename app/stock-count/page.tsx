@@ -6,6 +6,7 @@ import StaffNav from '@/components/StaffNav'
 import { useStaff } from '@/lib/useStaff'
 import { fmtQty } from '@/lib/ops'
 import { packText } from '@/lib/units'
+import OrderList from '@/components/OrderList'
 
 type Item = {
   id: string
@@ -20,6 +21,7 @@ type Item = {
   package_size: number | null
   package_size_unit: string | null
   stock_group: string | null
+  cost_per_unit: number | null
   suppliers: { name: string } | null
 }
 
@@ -77,7 +79,7 @@ export default function StockCountPage() {
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from('inventory_items')
-      .select('id, name, category, unit, current_quantity, par_level, reorder_level, storage_location, container_id, stock_group, package_size, package_size_unit, suppliers(name)')
+      .select('id, name, category, unit, current_quantity, par_level, reorder_level, storage_location, container_id, stock_group, package_size, package_size_unit, cost_per_unit, suppliers(name)')
       .eq('is_active', true)
       .order('name')
     if (error) setMsg(error.message)
@@ -244,33 +246,7 @@ export default function StockCountPage() {
     load()
   }
 
-  // ---- order list
-  const toOrder = items
-    .filter(isLow)
-    .map((i) => {
-      const par = Number(i.par_level) || Number(i.reorder_level) * 2
-      return { ...i, suggest: Math.max(par - Number(i.current_quantity), 0) }
-    })
-  const bySupplier = toOrder.reduce<Record<string, typeof toOrder>>((acc, i) => {
-    const k = i.suppliers?.name || 'No supplier set'
-    ;(acc[k] ||= []).push(i)
-    return acc
-  }, {})
-
-  async function copyOrder() {
-    const text = Object.entries(bySupplier)
-      .map(
-        ([sup, rows]) =>
-          `${sup}\n` + rows.map((r) => `- ${r.name}: ${fmtQty(r.suggest)} ${r.unit} (have ${fmtQty(r.current_quantity)})`).join('\n')
-      )
-      .join('\n\n')
-    try {
-      await navigator.clipboard.writeText(`Rommana order list – ${new Date().toLocaleDateString()}\n\n${text}`)
-      setMsg('Order list copied — paste it into WhatsApp or email.')
-    } catch {
-      setMsg('Could not copy automatically — select the list and copy it.')
-    }
-  }
+  const toOrder = items.filter(isLow)
 
   const input = 'rounded-xl border border-[#d9cbbd] bg-white px-3 py-2 outline-none focus:border-[#620b0b]'
 
@@ -390,43 +366,7 @@ export default function StockCountPage() {
             )}
           </section>
         ) : tab === 'order' ? (
-          <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
-            {toOrder.length === 0 ? (
-              <p className="text-[#6b5a52]">
-                Nothing is at or below its reorder level.
-                {noLevels > 0 && ' (Items without a reorder level are never flagged — set them in Count → Set levels.)'}
-              </p>
-            ) : (
-              <>
-                <div className="mb-3 flex justify-end">
-                  <button onClick={copyOrder} className="rounded-xl bg-[#620b0b] px-4 py-2 text-sm font-bold text-white">
-                    Copy list
-                  </button>
-                </div>
-                {Object.entries(bySupplier).map(([sup, rows]) => (
-                  <div key={sup} className="mb-5">
-                    <h2 className="mb-2 font-semibold text-[#620b0b]">{sup}</h2>
-                    <ul className="divide-y divide-[#f1e9df]">
-                      {rows.map((r) => (
-                        <li key={r.id} className="flex items-center justify-between py-2">
-                          <span>
-                            <span className="font-medium">{r.name}</span>
-                            <span className="block text-xs text-[#6b5a52]">
-                              have {fmtQty(r.current_quantity)} {r.unit} · reorder at {fmtQty(r.reorder_level)}
-                              {Number(r.par_level) ? ` · full = ${fmtQty(r.par_level)}` : ''}
-                            </span>
-                          </span>
-                          <span className="font-semibold">
-                            order {fmtQty(r.suggest)} {r.unit}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </>
-            )}
-          </section>
+          <OrderList items={items} isLow={isLow} noLevels={noLevels} onMsg={setMsg} />
         ) : (
           <>
             <div className="mb-4 flex flex-wrap items-center gap-2">

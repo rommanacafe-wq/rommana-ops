@@ -51,3 +51,6 @@ Applied migrations (see Supabase → Database → Migrations):
 - Prices + source set for ~105 items from Costco Business Centre, Wholesale Club (Forwell Creek) and A1 Cash & Carry online prices (Dec 7 2026), cheapest per unit.
 - Cups/lids now counted in sleeves (A1: 50 cups / 100 flat lids / 250 portion lids). Eska = case of 24.
 - Deli meats now kg ($/kg at A1); sandwiches use 50 g (2 slices), sumac chicken salad 150 g.
+
+## item_buy_packs
+- RPC item_buy_packs(): for each item, how many counting units one purchase pack gives (e.g. Costco 500 cups = 20 bags of 25), plus the price. Used by the order list.
