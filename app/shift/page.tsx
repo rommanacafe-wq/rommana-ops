@@ -6,6 +6,7 @@ import { createClient } from '@/utils/supabase/client'
 import StaffNav from '@/components/StaffNav'
 import { useStaff } from '@/lib/useStaff'
 import { periodLabel, periodStart } from '@/lib/ops'
+import TodaysPush from '@/components/TodaysPush'
 
 type Sop = {
   id: string
@@ -220,6 +221,7 @@ export default function ShiftPage() {
 
           {/* Shift notes */}
           <div>
+            <TodaysPush isManager={isManager} />
             <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
               <h2 className="text-lg font-semibold">Shift notes</h2>
               <p className="text-xs text-[#6b5a52]">Leave a note for the next shift. Everyone on staff can see these.</p>
