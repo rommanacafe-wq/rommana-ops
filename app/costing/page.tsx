@@ -124,6 +124,8 @@ export default function CostingPage() {
   const [goalDraft, setGoalDraft] = useState('')
   // Show rent & wages per item? off = contribution only (default)
   const [basis, setBasis] = useState<'off' | 'now' | 'goal'>('off')
+  // Real sales from Square (last 30 days, before tax) – null until synced
+  const [square30, setSquare30] = useState<number | null>(null)
   const [expDrafts, setExpDrafts] = useState<Record<string, Partial<Expense> & { amountText?: string }>>({})
 
   const loadOverhead = useCallback(async () => {
@@ -141,6 +143,12 @@ export default function CostingPage() {
     setGoalSales(go)
     setLowDraft(lo != null ? String(lo) : '')
     setGoalDraft(go != null ? String(go) : '')
+    const to = new Date()
+    const from = new Date(Date.now() - 29 * 86400_000)
+    const iso = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/Toronto' })
+    const { data: sq } = await supabase.rpc('square_sales_summary', { p_from: iso(from), p_to: iso(to) })
+    const t = Number((sq as { total?: number } | null)?.total ?? 0)
+    setSquare30(t > 0 ? Math.round(t) : null)
   }, [supabase])
 
   // ---------- item prices
@@ -755,7 +763,23 @@ export default function CostingPage() {
             <div className="space-y-4">
               <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
                 <h2 className="text-lg font-semibold">Monthly sales</h2>
-                <p className="mb-3 text-sm text-[#6b5a52]">Before tax, from Square. Used for the break-even box and the per-item view.</p>
+                <p className="mb-3 text-sm text-[#6b5a52]">Before tax. Used for the break-even box and the per-item view.</p>
+                {square30 != null && (
+                  <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl bg-[#f7f1e8] p-3 text-sm">
+                    <span>
+                      Square, last 30 days: <b>{money(square30, 0)}</b>
+                    </span>
+                    <button
+                      onClick={() => setSalesDraft(String(square30))}
+                      className="rounded-lg border border-[#d9cbbd] bg-white px-3 py-1 font-semibold"
+                    >
+                      Use as typical month
+                    </button>
+                    <a href="/sales" className="font-semibold text-[#620b0b] underline">
+                      See sales
+                    </a>
+                  </div>
+                )}
                 <div className="grid gap-2 sm:grid-cols-3">
                   {(
                     [

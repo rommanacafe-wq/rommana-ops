@@ -10,6 +10,7 @@ type Section = {
   label: string
   match: string[]
   sub?: { href: string; label: string; managers?: boolean }[]
+  managers?: boolean
 }
 
 // One menu for the whole app. Each section can have a second row of tabs, so
@@ -42,6 +43,7 @@ const sections: Section[] = [
     ],
   },
   { href: '/catering-orders', label: 'Catering', match: ['/catering-orders'] },
+  { href: '/sales', label: 'Sales', match: ['/sales'], managers: true },
 ]
 
 function matches(pathname: string, prefix: string) {
@@ -75,7 +77,7 @@ export default function StaffNav() {
   return (
     <div className="sticky top-0 z-30 mb-5">
       <nav className="flex gap-2 overflow-x-auto rounded-2xl bg-[#620b0b] p-2 shadow-sm">
-        {sections.map((s) => {
+        {sections.filter((s) => !s.managers || isManager).map((s) => {
           const active = current?.href === s.href
           return (
             <Link
