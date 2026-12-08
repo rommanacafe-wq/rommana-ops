@@ -41,6 +41,7 @@ type PriceItem = {
   price_qty: number | null
   price_unit: string | null
   price_updated_at: string | null
+  supplier_id: string | null
 }
 
 type Expense = { id: string; name: string; amount: number; kind: 'wages' | 'overhead' | 'ingredients'; sort_order: number }
@@ -138,18 +139,27 @@ export default function CostingPage() {
   const [missingOnly, setMissingOnly] = useState(false)
   const [itemSearch, setItemSearch] = useState('')
   const [savingId, setSavingId] = useState<string | null>(null)
+  const [sources, setSources] = useState<{ id: string; name: string }[]>([])
+  const [sourceFilter, setSourceFilter] = useState('all')
 
   const loadItems = useCallback(async () => {
     const [{ data: it }, { data: used }] = await Promise.all([
       supabase
         .from('inventory_items')
         .select(
-          'id, name, unit, stock_group, category, package_size, package_size_unit, cost_per_unit, price_paid, price_qty, price_unit, price_updated_at'
+          'id, name, unit, stock_group, category, package_size, package_size_unit, cost_per_unit, price_paid, price_qty, price_unit, price_updated_at, supplier_id'
         )
         .eq('is_active', true)
         .order('name'),
       supabase.from('recipe_ingredients').select('inventory_item_id, recipes!inner(is_active)').eq('recipes.is_active', true),
     ])
+    const { data: sup } = await supabase.from('suppliers').select('id, name').order('name')
+    const main = ['A1', 'Costco Business', 'Wholesale Club', 'Ammar']
+    setSources(
+      ((sup as { id: string; name: string }[]) ?? []).sort(
+        (a, b) => (main.indexOf(a.name) + 1 || 99) - (main.indexOf(b.name) + 1 || 99) || a.name.localeCompare(b.name)
+      )
+    )
     setItems(((it as PriceItem[]) ?? []).filter((i) => i.name !== 'Water'))
     setUsedIds(new Set(((used as any[]) ?? []).map((u) => u.inventory_item_id)))
   }, [supabase])
@@ -299,6 +309,7 @@ export default function CostingPage() {
     (i) =>
       (!usedOnly || usedIds.has(i.id)) &&
       (!missingOnly || !hasPrice(i)) &&
+      (sourceFilter === 'all' || (sourceFilter === 'none' ? !i.supplier_id : i.supplier_id === sourceFilter)) &&
       i.category !== 'prep_batch' &&
       i.name.toLowerCase().includes(itemSearch.trim().toLowerCase())
   )
@@ -307,6 +318,12 @@ export default function CostingPage() {
     return acc
   }, {})
   const missingUsed = items.filter((i) => usedIds.has(i.id) && i.category !== 'prep_batch' && !hasPrice(i)).length
+
+  async function saveSource(i: PriceItem, supplierId: string) {
+    const { error } = await supabase.from('inventory_items').update({ supplier_id: supplierId || null }).eq('id', i.id)
+    if (error) return setMsg(`${i.name}: ${error.message}`)
+    setItems((xs) => xs.map((x) => (x.id === i.id ? { ...x, supplier_id: supplierId || null } : x)))
+  }
 
   async function saveItemPrice(i: PriceItem) {
     const d = draftFor(i)
@@ -756,6 +773,15 @@ export default function CostingPage() {
               >
                 Missing price
               </button>
+              <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)} className={input}>
+                <option value="all">All sources</option>
+                {sources.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+                <option value="none">No source</option>
+              </select>
             </div>
             {Object.entries(priceGroups)
               .sort(([a], [b]) => a.localeCompare(b))
@@ -780,6 +806,19 @@ export default function CostingPage() {
                               {i.price_updated_at && ` · updated ${new Date(i.price_updated_at).toLocaleDateString()}`}
                             </p>
                           </div>
+                          <select
+                            value={i.supplier_id ?? ''}
+                            onChange={(e) => saveSource(i, e.target.value)}
+                            className={`${input} w-40 text-sm`}
+                            title="Where you buy it"
+                          >
+                            <option value="">Source…</option>
+                            {sources.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name}
+                              </option>
+                            ))}
+                          </select>
                           <span className="text-sm">I pay $</span>
                           <input
                             className={`${input} w-24 text-right`}
