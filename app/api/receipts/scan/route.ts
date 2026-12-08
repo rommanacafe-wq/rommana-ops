@@ -15,6 +15,7 @@ const receiptSchema = z.object({
   tax: z.number().nullable().describe('Total of all taxes (HST/GST/PST)'),
   total: z.number().nullable(),
   payment_method: z.string().nullable().describe('e.g. "Visa", "Debit", "Cash", "Mastercard"'),
+  hst_number: z.string().nullable().describe('The store\'s GST/HST registration number if printed, e.g. "12345 6789 RT0001"'),
   lines: z.array(
     z.object({
       description: z.string().describe('Readable item name; expand receipt abbreviations where obvious'),
@@ -48,7 +49,7 @@ export async function POST(req: Request) {
 
     const [{ data: items }, { data: sups }] = await Promise.all([
       supabase.from('inventory_items').select('id, name, unit, package_size, package_size_unit').eq('is_active', true).neq('category', 'prep_batch'),
-      supabase.from('suppliers').select('id, name'),
+      supabase.from('suppliers').select('id, name, charges_hst, hst_number'),
     ])
     const stockList = (items ?? [])
       .filter((i) => i.name !== 'Water')
@@ -101,11 +102,17 @@ ${stockList}`,
         supplier_id: supplier ? supplier.id : null,
         purchase_date: /^\d{4}-\d{2}-\d{2}$/.test(output.date ?? '') ? output.date : undefined,
         subtotal: output.subtotal,
-        tax: output.tax,
+        tax: supplier && supplier.charges_hst === false ? 0 : output.tax,
+        hst_number: output.hst_number || (supplier ? supplier.hst_number : null),
         total: output.total,
         payment_method: output.payment_method,
       })
       .eq('id', purchase_id)
+
+    // remember the store's HST number for next time
+    if (supplier && output.hst_number && !supplier.hst_number) {
+      await supabase.from('suppliers').update({ hst_number: output.hst_number }).eq('id', supplier.id)
+    }
 
     await supabase.from('purchase_lines').delete().eq('purchase_id', purchase_id)
     const lines = output.lines.map((l, n) => {

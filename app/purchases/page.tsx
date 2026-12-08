@@ -145,6 +145,9 @@ export default function PurchasesPage() {
           <button onClick={addManual} disabled={!!busy} className="rounded-2xl border border-[#d9cbbd] bg-white px-4 py-3 font-semibold">
             Type one in
           </button>
+          <Link href="/purchases/tax" className="rounded-2xl border border-[#d9cbbd] bg-white px-4 py-3 font-semibold">
+            HST report
+          </Link>
         </div>
 
         {busy && <p className="mb-4 animate-pulse rounded-xl bg-white p-4 font-semibold text-[#620b0b] shadow-sm">{busy}</p>}
