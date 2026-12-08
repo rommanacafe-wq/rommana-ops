@@ -310,7 +310,7 @@ export default function PurchasePage() {
                     <th className="px-2 py-2">Category</th>
                     <th className="px-2 py-2">Qty</th>
                     <th className="px-2 py-2">Unit</th>
-                    <th className="px-2 py-2 text-right">Paid</th>
+                    <th className="px-2 py-2 text-right">Paid (before tax)</th>
                     <th className="px-2 py-2 text-center" title="Use this as the item's price in Costs">
                       New price
                     </th>

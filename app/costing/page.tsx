@@ -758,6 +758,10 @@ export default function CostingPage() {
               For each item, type what you pay and how much you get — e.g. <b>$7.68 for 4 L</b> of milk, <b>$30 for 50 pc</b> of
               cups. The app works out the cost per gram / ml / piece and updates every recipe. Prices from receipts or your
               supplier invoices work best.
+              <span className="mt-2 block rounded-lg bg-amber-50 px-3 py-2 font-semibold text-amber-900">
+                Always enter the price <u>before tax</u> (the shelf price, not including HST) — the HST you pay on supplies is
+                claimed back, so the before-tax price is the real cost.
+              </span>
             </p>
             <div className="mb-4 flex flex-wrap items-center gap-2">
               <input value={itemSearch} onChange={(e) => setItemSearch(e.target.value)} placeholder="Find an item…" className={`${input} flex-1`} />
@@ -826,6 +830,7 @@ export default function CostingPage() {
                             value={d.paid}
                             onChange={(e) => setDrafts((x) => ({ ...x, [i.id]: { ...d, paid: e.target.value } }))}
                           />
+                          <span className="text-xs text-[#6b5a52]">before tax</span>
                           <span className="text-sm">for</span>
                           <input
                             className={`${input} w-20 text-right`}
