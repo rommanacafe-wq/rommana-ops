@@ -45,3 +45,9 @@ Applied migrations (see Supabase → Database → Migrations):
 - set_cost_from_price also recalculates when unit or pack size changes.
 - Units fixed (stock converted): tea bags, creamer (pc), half & half / whipping cream (carton 1 L), milk (jug 4 L), evaporated milk (can 354 ml), condensed milk (can 396 g), sparkling water (can 355 ml, $15.99/24), eshta (can), akawi (block 920 g), butter (block 454 g), cream cheese & nutella (tub 3 kg), sugar/flour/semolina/yogurt/tomato/mozzarella/olives (kg), syrups/purées/sauces/oils (bottle or jug with size), paper towels/toilet paper/parchment/wax/grease-proof (roll), napkins (pack).
 - Removed meaningless pack sizes on items not counted in packs. All costs recomputed.
+
+## supplier_price_scan_2026_12_07
+- Supplier "Costco" renamed "Costco Business"; items on "Wholesale" moved to "Wholesale Club".
+- Prices + source set for ~105 items from Costco Business Centre, Wholesale Club (Forwell Creek) and A1 Cash & Carry online prices (Dec 7 2026), cheapest per unit.
+- Cups/lids now counted in sleeves (A1: 50 cups / 100 flat lids / 250 portion lids). Eska = case of 24.
+- Deli meats now kg ($/kg at A1); sandwiches use 50 g (2 slices), sumac chicken salad 150 g.

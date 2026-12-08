@@ -491,7 +491,7 @@ export default function InventoryPage() {
                 onChange={(e) => setSupplierId(e.target.value)}
                 className="rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
               >
-                <option value="">No supplier</option>
+                <option value="">No source</option>
                 {suppliers.map((supplier) => (
                   <option key={supplier.id} value={supplier.id}>
                     {supplier.name}
@@ -554,7 +554,7 @@ export default function InventoryPage() {
             <option value="all">Supplier: all</option>
             {suppliers.map((supplier) => (
               <option key={supplier.id} value={supplier.id}>
-                Supplier: {supplier.name}
+                Source: {supplier.name}
               </option>
             ))}
           </select>
@@ -640,7 +640,7 @@ export default function InventoryPage() {
                 </th>
                 <th className="px-6 py-4 font-medium">
                   <button type="button" onClick={() => handleSort('supplier')}>
-                    {sortLabel('Supplier', 'supplier')}
+                    {sortLabel('Source', 'supplier')}
                   </button>
                 </th>
                 <th className="px-6 py-4 font-medium">
@@ -807,13 +807,13 @@ export default function InventoryPage() {
 
 
                 <div>
-                  <label className="mb-1 block text-sm text-[#6b5a52]">Supplier</label>
+                  <label className="mb-1 block text-sm text-[#6b5a52]">Source</label>
                   <select
                     value={editSupplierId}
                     onChange={(e) => setEditSupplierId(e.target.value)}
                     className="w-full rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
                   >
-                    <option value="">No supplier</option>
+                    <option value="">No source</option>
                     {suppliers.map((supplier) => (
                       <option key={supplier.id} value={supplier.id}>
                         {supplier.name}
