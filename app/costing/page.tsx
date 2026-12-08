@@ -52,7 +52,7 @@ type MenuItem = { recipe_id: string; name: string; category: string; recipe_type
 
 // Validated chart colours (colour-blind safe, 3:1 on white) — order is fixed.
 const SEG = {
-  ingredients: { color: '#c2410c', label: 'Ingredients' },
+  ingredients: { color: '#c2410c', label: 'Ingredients + card fee' },
   wages: { color: '#0d9488', label: 'Wages' },
   overhead: { color: '#7c3aed', label: 'Rent & overhead' },
   profit: { color: '#a16207', label: 'Profit' },
@@ -117,18 +117,30 @@ export default function CostingPage() {
   // ---------- overhead
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [sales, setSales] = useState<number | null>(null)
+  const [lowSales, setLowSales] = useState<number | null>(null)
+  const [goalSales, setGoalSales] = useState<number | null>(null)
   const [salesDraft, setSalesDraft] = useState('')
+  const [lowDraft, setLowDraft] = useState('')
+  const [goalDraft, setGoalDraft] = useState('')
+  // Show rent & wages per item? off = contribution only (default)
+  const [basis, setBasis] = useState<'off' | 'now' | 'goal'>('off')
   const [expDrafts, setExpDrafts] = useState<Record<string, Partial<Expense> & { amountText?: string }>>({})
 
   const loadOverhead = useCallback(async () => {
     const [{ data: ex }, { data: st }] = await Promise.all([
       supabase.from('monthly_expenses').select('id, name, amount, kind, sort_order').order('sort_order'),
-      supabase.from('cost_settings').select('monthly_sales').eq('id', 1).maybeSingle(),
+      supabase.from('cost_settings').select('monthly_sales, low_sales, goal_sales').eq('id', 1).maybeSingle(),
     ])
     setExpenses(((ex as Expense[]) ?? []).map((e) => ({ ...e, amount: Number(e.amount) })))
     const s = st?.monthly_sales != null ? Number(st.monthly_sales) : null
     setSales(s)
     setSalesDraft(s != null ? String(s) : '')
+    const lo = st?.low_sales != null ? Number(st.low_sales) : null
+    const go = st?.goal_sales != null ? Number(st.goal_sales) : null
+    setLowSales(lo)
+    setGoalSales(go)
+    setLowDraft(lo != null ? String(lo) : '')
+    setGoalDraft(go != null ? String(go) : '')
   }, [supabase])
 
   // ---------- item prices
@@ -175,9 +187,12 @@ export default function CostingPage() {
   const wagesTotal = expenses.filter((e) => e.kind === 'wages').reduce((s, e) => s + e.amount, 0)
   const overheadTotal = expenses.filter((e) => e.kind === 'overhead').reduce((s, e) => s + e.amount, 0)
   const stockTotal = expenses.filter((e) => e.kind === 'ingredients').reduce((s, e) => s + e.amount, 0)
-  const wagesRate = sales && sales > 0 ? wagesTotal / sales : null
-  const overheadRate = sales && sales > 0 ? overheadTotal / sales : null
-  const hasRates = wagesRate !== null && overheadRate !== null
+  const CARD_FEE = 0.026 // Square, roughly
+  const basisSales = basis === 'now' ? sales : basis === 'goal' ? goalSales : null
+  const wagesRate = basisSales && basisSales > 0 ? wagesTotal / basisSales : null
+  const overheadRate = basisSales && basisSales > 0 ? overheadTotal / basisSales : null
+  const hasRates = basis !== 'off' && wagesRate !== null && overheadRate !== null
+  const fixedTotal = wagesTotal + overheadTotal
 
   // ---------- menu cost helpers
   const kindOf = (r: CostRow) => (r.recipe_type === 'drink' ? 'drink' : r.recipe_type === 'prep_batch' ? 'prep' : 'food')
@@ -188,7 +203,9 @@ export default function CostingPage() {
     if (price === null) return null
     const wages = hasRates ? price * (wagesRate as number) : 0
     const overhead = hasRates ? price * (overheadRate as number) : 0
-    return { price, ingredients: r.unit_cost, wages, overhead, profit: price - r.unit_cost - wages - overhead }
+    const fee = price * CARD_FEE
+    // with basis off this is the contribution: what one more sale adds after ingredients + card fee
+    return { price, ingredients: r.unit_cost + fee, wages, overhead, profit: price - r.unit_cost - fee - wages - overhead }
   }
 
   const groupItems = (list: CostRow[]) => {
@@ -216,7 +233,9 @@ export default function CostingPage() {
     return Math.round((set.reduce((s, r) => s + r.unit_cost / (r.price as number), 0) / set.length) * 1000) / 10
   }
   const avgFoodRatio = priced.length ? priced.reduce((s, r) => s + r.unit_cost / (r.price as number), 0) / priced.length : null
-  const breakEven = avgFoodRatio !== null && avgFoodRatio < 1 ? (wagesTotal + overheadTotal) / (1 - avgFoodRatio) : null
+  const varRatio = avgFoodRatio !== null ? avgFoodRatio + CARD_FEE : null
+  const breakEven = varRatio !== null && varRatio < 1 ? fixedTotal / (1 - varRatio) : null
+  const profitAt = (s: number | null) => (s && varRatio !== null ? s * (1 - varRatio) - fixedTotal : null)
   const noPrice = rows.filter((r) => kindOf(r) !== 'prep' && !r.price).length
   const withMissing = rows.filter((r) => r.missing.length > 0).length
 
@@ -288,11 +307,20 @@ export default function CostingPage() {
     loadOverhead()
   }
   async function saveSales() {
-    const v = salesDraft.trim() === '' ? null : Number(salesDraft)
-    if (v !== null && (Number.isNaN(v) || v < 0)) return setMsg('Sales must be a number.')
-    const { error } = await supabase.from('cost_settings').update({ monthly_sales: v, updated_at: new Date().toISOString() }).eq('id', 1)
+    const parse = (t: string) => (t.trim() === '' ? null : Number(t.replace(/[$,]/g, '')))
+    const v = parse(salesDraft)
+    const lo = parse(lowDraft)
+    const go = parse(goalDraft)
+    if ([v, lo, go].some((x) => x !== null && (Number.isNaN(x) || x < 0))) return setMsg('Sales must be numbers.')
+    const { error } = await supabase
+      .from('cost_settings')
+      .update({ monthly_sales: v, low_sales: lo, goal_sales: go, updated_at: new Date().toISOString() })
+      .eq('id', 1)
     if (error) return setMsg(error.message)
     setSales(v)
+    setLowSales(lo)
+    setGoalSales(go)
+    setMsg('Saved.')
   }
 
   // ---------- item price helpers
@@ -396,7 +424,7 @@ export default function CostingPage() {
           </p>
         )}
 
-        {tab !== 'overhead' && tab !== 'prices' && !hasRates && (
+        {tab !== 'overhead' && tab !== 'prices' && basis !== 'off' && !hasRates && (
           <p className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
             Wages and rent aren’t included yet — enter your average <b>monthly sales</b> in{' '}
             <button className="font-bold underline" onClick={() => setTab('overhead')}>
@@ -408,13 +436,24 @@ export default function CostingPage() {
 
         {tab === 'menu' && (
           <>
+            <Covering
+              fixedTotal={fixedTotal}
+              breakEven={breakEven}
+              levels={[
+                ['Slow month', lowSales],
+                ['Typical month', sales],
+                ['Goal', goalSales],
+              ]}
+              profitAt={profitAt}
+              onEdit={() => setTab('overhead')}
+            />
             <div className="mb-4 grid gap-3 sm:grid-cols-4">
               <Stat label="Avg drink cost" value={avgPct('drink') !== null ? `${avgPct('drink')}%` : '—'} hint="ingredients · aim ≤ 25%" />
               <Stat label="Avg food cost" value={avgPct('food') !== null ? `${avgPct('food')}%` : '—'} hint="ingredients · aim ≤ 32%" />
               <Stat
-                label="Wages + overhead"
-                value={hasRates ? `${Math.round(((wagesRate as number) + (overheadRate as number)) * 1000) / 10}%` : '—'}
-                hint="of every sale"
+                label="Break-even"
+                value={breakEven ? `${money(breakEven / 30, 0)}/day` : '—'}
+                hint={breakEven ? `${money(breakEven, 0)} a month covers rent & wages` : 'add rent, wages & sales'}
               />
               <Stat label="Missing ingredient prices" value={String(withMissing)} hint={`${noPrice} items have no menu price`} warn={withMissing > 0} />
             </div>
@@ -440,6 +479,26 @@ export default function CostingPage() {
               </button>
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Find…" className={`${input} ml-auto`} />
             </div>
+            {kind !== 'prep' && (
+              <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+                <span className="text-[#6b5a52]">Also take off rent &amp; wages per item:</span>
+                {(
+                  [
+                    ['off', 'No'],
+                    ['now', `At typical sales${sales ? ` (${money(sales, 0)})` : ''}`],
+                    ['goal', `At goal${goalSales ? ` (${money(goalSales, 0)})` : ''}`],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    onClick={() => setBasis(k)}
+                    className={`rounded-full px-3 py-1.5 font-semibold ${basis === k ? 'bg-[#620b0b] text-white' : 'bg-white shadow-sm'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {loadingRows ? (
               <p>Working out costs…</p>
@@ -487,8 +546,10 @@ export default function CostingPage() {
                                 <th className="px-3 py-2 text-right">Ingredients</th>
                                 <th className="px-3 py-2 text-right">Menu price</th>
                                 <th className="px-3 py-2 text-right">Food cost</th>
-                                <th className="px-3 py-2 text-right">Wages + overhead</th>
-                                <th className="px-3 py-2 text-right">Real profit</th>
+                                {hasRates && <th className="px-3 py-2 text-right">Rent &amp; wages share</th>}
+                                <th className="px-3 py-2 text-right" title="Price minus ingredients and card fee">
+                                  {hasRates ? 'Left after everything' : 'Earns per sale'}
+                                </th>
                               </tr>
                             </thead>
                             <tbody>
@@ -536,9 +597,11 @@ export default function CostingPage() {
                                           </span>
                                         )}
                                       </td>
-                                      <td className="px-3 py-3 text-right text-[#6b5a52]">
-                                        {hasRates && sp.length ? range(sp.map((x) => x.wages + x.overhead), (n) => money(n)) : '—'}
-                                      </td>
+                                      {hasRates && (
+                                        <td className="px-3 py-3 text-right text-[#6b5a52]">
+                                          {sp.length ? range(sp.map((x) => x.wages + x.overhead), (n) => money(n)) : '—'}
+                                        </td>
+                                      )}
                                       <td className="px-3 py-3 text-right font-semibold">
                                         {sp.length ? <Profit vals={sp.map((x) => x.profit)} /> : '—'}
                                       </td>
@@ -577,14 +640,16 @@ export default function CostingPage() {
                                               <td className="px-3 py-2 text-right">
                                                 {p === null ? '—' : <span className={`rounded-full px-2 py-1 text-xs font-bold ${pctStyle(p)}`}>{p}%</span>}
                                               </td>
-                                              <td className="px-3 py-2 text-right text-[#6b5a52]">
-                                                {s && hasRates ? `${money(s.wages)} + ${money(s.overhead)}` : '—'}
-                                              </td>
+                                              {hasRates && (
+                                                <td className="px-3 py-2 text-right text-[#6b5a52]">
+                                                  {s ? money(s.wages + s.overhead) : '—'}
+                                                </td>
+                                              )}
                                               <td className="px-3 py-2 text-right font-semibold">{s ? <Profit vals={[s.profit]} /> : '—'}</td>
                                             </tr>
                                             {openKey === k && (
                                               <tr className="bg-[#faf7f2]">
-                                                <td colSpan={6} className="px-10 pb-4">
+                                                <td colSpan={hasRates ? 6 : 5} className="px-10 pb-4">
                                                   {s && <SplitBar s={s} />}
                                                   <Breakdown
                                                     lines={lines[k]}
@@ -610,9 +675,10 @@ export default function CostingPage() {
               })
             )}
             <p className="text-xs text-[#6b5a52]">
-              Food cost % = ingredients ÷ menu price (green ≤ 30%, amber up to 38%, red above). Wages and overhead are shared
-              out by price: each item carries the same % of its price as your monthly wages and overhead are of your monthly
-              sales. Real profit = price − ingredients − wages − overhead. Tap an item to see its sizes and ingredients.
+              Food cost % = ingredients ÷ menu price (green ≤ 30%, amber up to 38%, red above). <b>Earns per sale</b> = price −
+              ingredients − ~2.6% card fee: what one more sale adds towards rent, wages and profit. Rent and wages don’t change
+              with each sale, so they’re tracked by the break-even box above instead of being charged to each item (you can
+              still switch that on). Tap an item to see its sizes and ingredients.
             </p>
           </>
         )}
@@ -688,25 +754,34 @@ export default function CostingPage() {
 
             <div className="space-y-4">
               <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
-                <h2 className="text-lg font-semibold">Average monthly sales</h2>
-                <p className="mb-3 text-sm text-[#6b5a52]">
-                  Total sales in a normal month (before tax), from Square. This is what wages and overhead are shared
-                  against.
-                </p>
-                <div className="flex items-center gap-2">
-                  <span>$</span>
-                  <input
-                    className={`${input} w-40 text-right`}
-                    inputMode="decimal"
-                    placeholder="e.g. 25000"
-                    value={salesDraft}
-                    onChange={(e) => setSalesDraft(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && saveSales()}
-                  />
-                  <button onClick={saveSales} className="rounded-xl bg-[#620b0b] px-4 py-2 font-bold text-white">
-                    Save
-                  </button>
+                <h2 className="text-lg font-semibold">Monthly sales</h2>
+                <p className="mb-3 text-sm text-[#6b5a52]">Before tax, from Square. Used for the break-even box and the per-item view.</p>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {(
+                    [
+                      ['Slow month', lowDraft, setLowDraft],
+                      ['Typical month', salesDraft, setSalesDraft],
+                      ['Goal', goalDraft, setGoalDraft],
+                    ] as const
+                  ).map(([label, val, set]) => (
+                    <label key={label} className="text-sm">
+                      {label}
+                      <div className="flex items-center gap-1">
+                        <span>$</span>
+                        <input
+                          className={`${input} w-full text-right`}
+                          inputMode="decimal"
+                          value={val}
+                          onChange={(e) => set(e.target.value)}
+                          onKeyDown={(e) => e.key === 'Enter' && saveSales()}
+                        />
+                      </div>
+                    </label>
+                  ))}
                 </div>
+                <button onClick={saveSales} className="mt-3 rounded-xl bg-[#620b0b] px-4 py-2 font-bold text-white">
+                  Save
+                </button>
               </section>
 
               <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
@@ -716,15 +791,11 @@ export default function CostingPage() {
                   <Row k="Rent & overhead" v={`${money(overheadTotal, 0)} /mo`} />
                   <Row k="Stock / ingredients" v={`${money(stockTotal, 0)} /mo`} />
                   <Row k="Total going out" v={`${money(wagesTotal + overheadTotal + stockTotal, 0)} /mo`} bold />
-                  {hasRates && sales ? (
+                  {sales ? (
                     <>
                       <hr className="border-[#f1e9df]" />
-                      <Row k="Wages share of each sale" v={`${Math.round((wagesRate as number) * 1000) / 10}%`} />
-                      <Row k="Overhead share of each sale" v={`${Math.round((overheadRate as number) * 1000) / 10}%`} />
-                      <p className="rounded-xl bg-[#faf7f2] p-3">
-                        On a <b>$6</b> latte, about <b>{money(6 * (wagesRate as number))}</b> goes to wages and{' '}
-                        <b>{money(6 * (overheadRate as number))}</b> to rent &amp; overhead, before ingredients.
-                      </p>
+                      <Row k="Rent & wages, typical month" v={`${Math.round((fixedTotal / sales) * 1000) / 10}% of sales`} />
+                      {goalSales ? <Row k="Rent & wages at goal" v={`${Math.round((fixedTotal / goalSales) * 1000) / 10}% of sales`} /> : null}
                       <Row
                         k="Left over each month"
                         v={money(sales - wagesTotal - overheadTotal - stockTotal, 0)}
@@ -867,6 +938,75 @@ export default function CostingPage() {
         )}
       </div>
     </main>
+  )
+}
+
+function Covering({
+  fixedTotal,
+  breakEven,
+  levels,
+  profitAt,
+  onEdit,
+}: {
+  fixedTotal: number
+  breakEven: number | null
+  levels: readonly (readonly [string, number | null])[]
+  profitAt: (s: number | null) => number | null
+  onEdit: () => void
+}) {
+  const shown = levels.filter(([, v]) => v && v > 0) as [string, number][]
+  if (!fixedTotal || !breakEven || !shown.length) {
+    return (
+      <div className="mb-4 rounded-3xl bg-amber-50 p-4 text-sm text-amber-900">
+        Add rent, wages and your monthly sales in{' '}
+        <button onClick={onEdit} className="font-bold underline">
+          Rent, wages &amp; overhead
+        </button>{' '}
+        to see if sales cover the costs.
+      </div>
+    )
+  }
+  const max = Math.max(breakEven, ...shown.map(([, v]) => v)) * 1.08
+  const pos = (v: number) => `${Math.min(100, (v / max) * 100)}%`
+  const fmt = (n: number) => `$${Math.round(n).toLocaleString()}`
+  return (
+    <section className="mb-4 rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
+      <div className="flex flex-wrap items-baseline gap-2">
+        <h2 className="text-lg font-semibold">Are we covering our costs?</h2>
+        <span className="text-sm text-[#6b5a52]">
+          Rent, wages &amp; bills: {fmt(fixedTotal)}/month · need <b>{fmt(breakEven)}</b> in sales (≈ {fmt(breakEven / 30)} a day)
+        </span>
+      </div>
+      <div className="relative mt-6 mb-2 h-4 rounded-full bg-gradient-to-r from-red-100 via-amber-100 to-green-100">
+        <div className="absolute -top-5 -translate-x-1/2 text-[11px] font-bold text-[#2a1a1a]" style={{ left: pos(breakEven) }}>
+          break-even
+        </div>
+        <div className="absolute inset-y-[-4px] w-0.5 bg-[#2a1a1a]" style={{ left: pos(breakEven) }} />
+        {shown.map(([label, v]) => (
+          <div key={label} className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-[#620b0b]" style={{ left: pos(v) }} title={label} />
+        ))}
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-3">
+        {shown.map(([label, v]) => {
+          const p = profitAt(v) ?? 0
+          return (
+            <div key={label} className={`rounded-2xl p-3 ${p >= 0 ? 'bg-green-50' : 'bg-red-50'}`}>
+              <p className="text-xs uppercase tracking-wide text-[#6b5a52]">
+                {label} · {fmt(v)}
+              </p>
+              <p className={`text-xl font-semibold ${p >= 0 ? 'text-green-800' : 'text-red-700'}`}>
+                {p >= 0 ? `+${fmt(p)}` : `−${fmt(-p)}`} <span className="text-sm font-normal">/ month</span>
+              </p>
+              <p className="text-xs text-[#6b5a52]">rent &amp; wages = {Math.round((fixedTotal / v) * 100)}% of sales</p>
+            </div>
+          )
+        })}
+      </div>
+      <p className="mt-2 text-xs text-[#6b5a52]">
+        Profit before your own pay and taxes, using your average food cost and ~2.6% card fees. Every sale above break-even is
+        mostly profit.
+      </p>
+    </section>
   )
 }
 
@@ -1117,7 +1257,7 @@ function Charts({
             <h2 className="text-lg font-semibold">Where an average {kind === 'drink' ? 'drink' : 'food'} sale goes</h2>
             <p className="mb-3 text-sm text-[#6b5a52]">
               Average across {data.length} priced items{cat !== 'All' ? ` in ${cat}` : ''}.
-              {!hasRates && ' Wages and overhead will show once monthly sales are entered.'}
+              {!hasRates && ' Rent & wages aren’t taken off here — switch that on in Menu costs to include them.'}
             </p>
             <Legend />
             {avg && (

@@ -75,3 +75,6 @@ Applied migrations (see Supabase → Database → Migrations):
 ## item_unit_costs_rpc
 - refresh_prep_costs(): sets made-in-house items' cost_per_unit from their recipe (they had gone stale).
 - item_unit_costs(): real cost per counting unit for every item; used by Edit recipes.
+
+## cost_settings sales levels
+- cost_settings.low_sales and goal_sales added (slow $10k, typical $12.5k, goal $25k).
