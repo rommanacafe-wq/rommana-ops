@@ -25,6 +25,15 @@ export default async function DashboardPage() {
     .single()
 
   const isAdmin = profile?.role === 'admin'
+  const isManager = isAdmin || profile?.role === 'manager'
+
+  // Today's sales so far (managers only), from the Square sync
+  let salesToday: number | null = null
+  if (isManager) {
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' })
+    const { data: sq } = await supabase.rpc('square_sales_summary', { p_from: today, p_to: today })
+    salesToday = Number((sq as { total?: number } | null)?.total ?? 0)
+  }
 
   // New sign-ups wait for an admin to switch them on (Admin → Profiles).
   if (!profile?.is_active) {
@@ -111,7 +120,7 @@ export default async function DashboardPage() {
         </div>
 
         {/* Everything in one place */}
-        <div className="mb-8 grid grid-cols-2 gap-4 md:grid-cols-5">
+        <div className={`mb-8 grid grid-cols-2 gap-4 ${isManager ? 'md:grid-cols-3 xl:grid-cols-6' : 'md:grid-cols-5'}`}>
           <Link href="/shift" className={bigTile}>
             <span className="text-3xl">✅</span>
             <span>
@@ -151,6 +160,19 @@ export default async function DashboardPage() {
               <span className="text-sm text-[#6b5a52]">{cateringCount ?? 0} upcoming / active</span>
             </span>
           </Link>
+          {isManager && (
+            <Link href="/sales" className={bigTile}>
+              <span className="text-3xl">📈</span>
+              <span>
+                <span className="block text-xl font-semibold text-[#2a1a1a]">Sales</span>
+                <span className="text-sm text-[#6b5a52]">
+                  {salesToday
+                    ? `$${Math.round(salesToday).toLocaleString()} today so far`
+                    : 'From Square · by day & item'}
+                </span>
+              </span>
+            </Link>
+          )}
         </div>
 
         {/* What to sell today */}
