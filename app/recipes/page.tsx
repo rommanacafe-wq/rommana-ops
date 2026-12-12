@@ -1,5 +1,6 @@
 'use client'
 
+import { PANS } from '@/lib/pans'
 import StaffNav from '@/components/StaffNav'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
@@ -47,6 +48,7 @@ type Recipe = {
   selling_price: number | null
   internal_notes: string | null
   status: string | null
+  pan_size?: string | null
   is_active?: boolean | null
   created_at: string
   recipe_ingredients?: RecipeIngredient[]
@@ -148,6 +150,7 @@ export default function RecipesPage() {
   const [editSellingPrice, setEditSellingPrice] = useState('')
   const [editInternalNotes, setEditInternalNotes] = useState('')
   const [editStatus, setEditStatus] = useState('draft')
+  const [editPanSize, setEditPanSize] = useState('')
   const [editIngredients, setEditIngredients] = useState<IngredientRow[]>([
     { inventory_item_id: '', search: '', quantity: '', unit: '' },
   ])
@@ -577,6 +580,7 @@ export default function RecipesPage() {
           selling_price,
           internal_notes,
           status,
+          pan_size,
           created_at,
           recipe_ingredients (
             id,
@@ -647,6 +651,7 @@ export default function RecipesPage() {
       )
       setEditInternalNotes(recipe.internal_notes || '')
       setEditStatus(recipe.status || 'draft')
+      setEditPanSize(recipe.pan_size || '')
       setEditIngredients(normalizedIngredients)
       setEditSteps(normalizedSteps)
     } catch (error) {
@@ -736,6 +741,7 @@ export default function RecipesPage() {
           selling_price: editSellingPrice === '' ? null : Number(editSellingPrice),
           internal_notes: editInternalNotes.trim() || null,
           status: editStatus,
+          pan_size: editPanSize || null,
           updated_at: new Date().toISOString(),
         })
         .eq('id', selectedRecipe.id)
@@ -1375,6 +1381,20 @@ export default function RecipesPage() {
                     onChange={(e) => setEditSellingPrice(e.target.value)}
                     className="rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
                   />
+
+                  <select
+                    value={editPanSize}
+                    onChange={(e) => setEditPanSize(e.target.value)}
+                    className="rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
+                    title="The tray 1 batch is made in – lets the kitchen scale it to other trays"
+                  >
+                    <option value="">Tray: not baked in a tray</option>
+                    {PANS.map((p) => (
+                      <option key={p.key} value={p.key}>
+                        1 batch fills: {p.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div>
