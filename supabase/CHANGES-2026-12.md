@@ -86,6 +86,8 @@ Applied migrations (see Supabase → Database → Migrations):
 - Schedule: pg_cron job `square-sales-sync` calls the route every 30 min during the day; Vercel cron once a day as a backup. The route skips if it ran in the last 10 min.
 - ~120 Square item/option combinations pre-matched to recipes.
 
+## Recipe scaling (2026-12-12)
+- `recipes.pan_size` (key from `lib/pans.ts`): the tray 1 batch is made in. Set: Basboosa Coconut, Tahini Brownie, Carrot Cake → quarter tray; Basque Cheesecake → 8" round.
 ## Catering & wholesale costs (2026-12-13)
 - New `recipe_type` value `wholesale`.
 - `_item_unit_cost` now follows any active recipe that has an output item (not only prep batches), so recipes can be used inside platters.
