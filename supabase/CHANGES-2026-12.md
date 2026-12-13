@@ -85,3 +85,9 @@ Applied migrations (see Supabase → Database → Migrations):
 - Stock: only sales closed after `square_sync_state.stock_from` (go-live) are taken out of stock. Drinks deduct their recipe for the size; per-piece items deduct recipe ÷ yield; recipes with a logged batch in the last 60 days and tray/cake/batch yields are skipped (counted at production). Refunds are not added back.
 - Schedule: pg_cron job `square-sales-sync` calls the route every 30 min during the day; Vercel cron once a day as a backup. The route skips if it ran in the last 10 min.
 - ~120 Square item/option combinations pre-matched to recipes.
+
+## Catering & wholesale costs (2026-12-13)
+- New `recipe_type` value `wholesale`.
+- `_item_unit_cost` now follows any active recipe that has an output item (not only prep batches), so recipes can be used inside platters.
+- Building-block recipes got a "(made)" output item in stock group "Not counted": Egg Croissant, Gaza/Yaffa Sandwich, Pistachio/Chocolate/Zaatar Croissant, Zaatar/Cheese Manaeesh, Fattoush, Rommana Salad, Sumac Chicken Salad, Basque & Biscoff Cheesecake, Basboosa Coconut, Yansoonia Half Tray, Layali Libnan.
+- 14 catering recipes from the Square "Catering" category (platters, catering salads, cakes, dessert trays), matched to their Square items.

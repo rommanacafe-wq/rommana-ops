@@ -71,6 +71,7 @@ const recipeTypes = [
   { value: 'prep_batch', label: 'Prep Batch' },
   { value: 'event_prep_item', label: 'Event Prep Item' },
   { value: 'catering_tray', label: 'Catering Tray' },
+  { value: 'wholesale', label: 'Wholesale' },
 ]
 const recipeStatuses = ['Draft', 'Testing', 'Finalized']
 
@@ -154,7 +155,7 @@ export default function RecipesPage() {
   const [editSteps, setEditSteps] = useState<StepRow[]>([{ instruction: '' }])
   const [activePicker, setActivePicker] = useState<string | null>(null)
   const [showAdd, setShowAdd] = useState(false)
-  const [listType, setListType] = useState<'menu' | 'prep' | 'drink'>('menu')
+  const [listType, setListType] = useState<'menu' | 'catering' | 'prep' | 'drink'>('menu')
   const [listCat, setListCat] = useState<string | null>(null)
   const [listSearch, setListSearch] = useState('')
   const [showHidden, setShowHidden] = useState(false)
@@ -1113,12 +1114,19 @@ export default function RecipesPage() {
 
         {(() => {
           const typeOf = (r: Recipe) =>
-            r.recipe_type === 'drink' ? 'drink' : r.recipe_type === 'prep_batch' ? 'prep' : 'menu'
+            r.recipe_type === 'drink'
+              ? 'drink'
+              : r.recipe_type === 'prep_batch'
+                ? 'prep'
+                : r.recipe_type === 'catering_tray' || r.recipe_type === 'wholesale'
+                  ? 'catering'
+                  : 'menu'
           const visible = recipes.filter((r) => showHidden || r.is_active !== false)
           const q = listSearch.trim().toLowerCase()
           const ofType = visible.filter((r) => typeOf(r) === listType)
           const counts = {
             menu: visible.filter((r) => typeOf(r) === 'menu').length,
+            catering: visible.filter((r) => typeOf(r) === 'catering').length,
             prep: visible.filter((r) => typeOf(r) === 'prep').length,
             drink: visible.filter((r) => typeOf(r) === 'drink').length,
           }
@@ -1140,6 +1148,7 @@ export default function RecipesPage() {
                 {(
                   [
                     ['menu', '🍽️ Menu items & desserts'],
+                    ['catering', '🧺 Catering & wholesale'],
                     ['prep', '🥣 Prep batches'],
                     ['drink', '☕ Drinks'],
                   ] as const
