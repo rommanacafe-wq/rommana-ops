@@ -88,3 +88,8 @@ Applied migrations (see Supabase → Database → Migrations):
 
 ## Recipe scaling (2026-12-12)
 - `recipes.pan_size` (key from `lib/pans.ts`): the tray 1 batch is made in. Set: Basboosa Coconut, Tahini Brownie, Carrot Cake → quarter tray; Basque Cheesecake → 8" round.
+## Catering & wholesale costs (2026-12-13)
+- New `recipe_type` value `wholesale`.
+- `_item_unit_cost` now follows any active recipe that has an output item (not only prep batches), so recipes can be used inside platters.
+- Building-block recipes got a "(made)" output item in stock group "Not counted": Egg Croissant, Gaza/Yaffa Sandwich, Pistachio/Chocolate/Zaatar Croissant, Zaatar/Cheese Manaeesh, Fattoush, Rommana Salad, Sumac Chicken Salad, Basque & Biscoff Cheesecake, Basboosa Coconut, Yansoonia Half Tray, Layali Libnan.
+- 14 catering recipes from the Square "Catering" category (platters, catering salads, cakes, dessert trays), matched to their Square items.
