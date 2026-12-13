@@ -113,6 +113,8 @@ export default function CostingPage() {
     const { data, error } = await supabase.rpc('menu_cost_report')
     if (error) setMsg(error.message)
     setRows(((data as CostRow[]) ?? []).map((r) => ({ ...r, missing: (r.missing as any) ?? [] })))
+    const { data: lm } = await supabase.from('recipes').select('id, labour_minutes').in('recipe_type', ['catering_tray', 'wholesale'])
+    setLabourMins(Object.fromEntries(((lm as { id: string; labour_minutes: number | null }[]) ?? []).map((x) => [x.id, x.labour_minutes])))
     setLoadingRows(false)
   }, [supabase])
 
@@ -128,12 +130,17 @@ export default function CostingPage() {
   const [basis, setBasis] = useState<'off' | 'now' | 'goal'>('off')
   // Real sales from Square (last 30 days, before tax) – null until synced
   const [square30, setSquare30] = useState<number | null>(null)
+  // Catering & wholesale: labour by time (hands-on minutes × hourly wage), no rent share
+  const [hourlyWage, setHourlyWage] = useState(17.95)
+  const [wageDraft, setWageDraft] = useState('17.95')
+  const [labourMins, setLabourMins] = useState<Record<string, number | null>>({})
+  const [minsEdits, setMinsEdits] = useState<Record<string, string>>({})
   const [expDrafts, setExpDrafts] = useState<Record<string, Partial<Expense> & { amountText?: string }>>({})
 
   const loadOverhead = useCallback(async () => {
     const [{ data: ex }, { data: st }] = await Promise.all([
       supabase.from('monthly_expenses').select('id, name, amount, kind, sort_order').order('sort_order'),
-      supabase.from('cost_settings').select('monthly_sales, low_sales, goal_sales').eq('id', 1).maybeSingle(),
+      supabase.from('cost_settings').select('monthly_sales, low_sales, goal_sales, hourly_wage').eq('id', 1).maybeSingle(),
     ])
     setExpenses(((ex as Expense[]) ?? []).map((e) => ({ ...e, amount: Number(e.amount) })))
     const s = st?.monthly_sales != null ? Number(st.monthly_sales) : null
@@ -143,6 +150,9 @@ export default function CostingPage() {
     const go = st?.goal_sales != null ? Number(st.goal_sales) : null
     setLowSales(lo)
     setGoalSales(go)
+    const hw = st?.hourly_wage != null ? Number(st.hourly_wage) : 17.95
+    setHourlyWage(hw)
+    setWageDraft(String(hw))
     setLowDraft(lo != null ? String(lo) : '')
     setGoalDraft(go != null ? String(go) : '')
     const to = new Date()
@@ -219,9 +229,17 @@ export default function CostingPage() {
   const isMenu = (r: CostRow) => kindOf(r) === 'drink' || kindOf(r) === 'food'
   const keyOf = (r: CostRow) => `${r.recipe_id}|${r.size_label ?? ''}`
   const pct = (r: CostRow) => (r.price && r.price > 0 ? Math.round((r.unit_cost / r.price) * 1000) / 10 : null)
+  const isOrderKind = (r: CostRow) => kindOf(r) === 'catering' || kindOf(r) === 'wholesale'
+  const labourCost = (r: CostRow) => ((labourMins[r.recipe_id] ?? 0) / 60) * hourlyWage
   const split = (r: CostRow) => {
     const price = r.price && r.price > 0 ? r.price : null
     if (price === null) return null
+    if (isOrderKind(r)) {
+      // extra orders: count the hands-on time; rent is already covered by the café. Wholesale is invoiced (no card fee).
+      const fee = kindOf(r) === 'catering' ? price * CARD_FEE : 0
+      const wages = labourCost(r)
+      return { price, ingredients: r.unit_cost + fee, wages, overhead: 0, profit: price - r.unit_cost - fee - wages }
+    }
     const wages = hasRates ? price * (wagesRate as number) : 0
     const overhead = hasRates ? price * (overheadRate as number) : 0
     const fee = price * CARD_FEE
@@ -293,6 +311,28 @@ export default function CostingPage() {
       return n
     })
     loadRows()
+  }
+
+  async function saveWage() {
+    const v = Number(wageDraft.replace(/[$,]/g, ''))
+    if (!Number.isFinite(v) || v < 0) return setMsg('Hourly wage must be a number.')
+    const { error } = await supabase.from('cost_settings').update({ hourly_wage: v }).eq('id', 1)
+    if (error) return setMsg(error.message)
+    setHourlyWage(v)
+  }
+  async function saveMinutes(recipeId: string) {
+    const raw = minsEdits[recipeId]
+    if (raw === undefined) return
+    const v = raw.trim() === '' ? null : Math.round(Number(raw))
+    if (v !== null && (!Number.isFinite(v) || v < 0)) return setMsg('Minutes must be a number.')
+    const { error } = await supabase.from('recipes').update({ labour_minutes: v }).eq('id', recipeId)
+    if (error) return setMsg(error.message)
+    setLabourMins((m) => ({ ...m, [recipeId]: v }))
+    setMinsEdits((m) => {
+      const n = { ...m }
+      delete n[recipeId]
+      return n
+    })
   }
 
   // ---------- overhead editing
@@ -500,7 +540,28 @@ export default function CostingPage() {
               </button>
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Find…" className={`${input} ml-auto`} />
             </div>
-            {kind !== 'prep' && (
+            {(kind === 'catering' || kind === 'wholesale') && (
+              <div className="mb-4 rounded-2xl bg-white p-4 text-sm shadow-sm">
+                <p>
+                  <b>Labour is counted by time</b>: hands-on minutes × hourly wage. No rent share – rent is the same whether
+                  or not you take the order, and the café already covers it.
+                  {kind === 'wholesale' ? ' No card fee (wholesale is invoiced).' : ' Includes the ~2.6% card fee.'}
+                </p>
+                <label className="mt-2 flex items-center gap-2">
+                  Hourly wage
+                  <input
+                    className={`${input} w-24 text-right`}
+                    inputMode="decimal"
+                    value={wageDraft}
+                    onChange={(e) => setWageDraft(e.target.value)}
+                    onBlur={saveWage}
+                    onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                  />
+                  <span className="text-[#6b5a52]">/ hour · change the minutes on each item below</span>
+                </label>
+              </div>
+            )}
+            {kind !== 'prep' && kind !== 'catering' && kind !== 'wholesale' && (
               <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
                 <span className="text-[#6b5a52]">Also take off rent &amp; wages per item:</span>
                 {(
@@ -530,6 +591,8 @@ export default function CostingPage() {
                 const pcts = list.flatMap((it) => it.sizes.map(pct)).filter((p): p is number => p !== null)
                 const avg = pcts.length ? Math.round((pcts.reduce((a, b) => a + b, 0) / pcts.length) * 10) / 10 : null
                 const missingCount = list.filter((it) => it.sizes.some((s) => s.missing.length)).length
+                const isOrder = kind === 'catering' || kind === 'wholesale'
+                const shareCol = hasRates || isOrder
                 return (
                   <section key={cat} className="mb-3 overflow-hidden rounded-3xl border border-[#e7ddd1] bg-white shadow-sm">
                     <button
@@ -564,12 +627,12 @@ export default function CostingPage() {
                             <thead className="text-[#6b5a52]">
                               <tr>
                                 <th className="px-5 py-2">Item</th>
-                                <th className="px-3 py-2 text-right">Ingredients</th>
-                                <th className="px-3 py-2 text-right">Menu price</th>
+                                <th className="px-3 py-2 text-right">{isOrder ? 'Ingredients & packaging' : 'Ingredients'}</th>
+                                <th className="px-3 py-2 text-right">{isOrder ? 'Price' : 'Menu price'}</th>
                                 <th className="px-3 py-2 text-right">Food cost</th>
-                                {hasRates && <th className="px-3 py-2 text-right">Rent &amp; wages share</th>}
+                                {shareCol && <th className="px-3 py-2 text-right">{isOrder ? 'Labour (time)' : 'Rent & wages share'}</th>}
                                 <th className="px-3 py-2 text-right" title="Price minus ingredients and card fee">
-                                  {hasRates ? 'Left after everything' : 'Earns per sale'}
+                                  {isOrder ? 'Left after labour' : hasRates ? 'Left after everything' : 'Earns per sale'}
                                 </th>
                               </tr>
                             </thead>
@@ -618,9 +681,10 @@ export default function CostingPage() {
                                           </span>
                                         )}
                                       </td>
-                                      {hasRates && (
+                                      {shareCol && (
                                         <td className="px-3 py-3 text-right text-[#6b5a52]">
                                           {sp.length ? range(sp.map((x) => x.wages + x.overhead), (n) => money(n)) : '—'}
+                                          {isOrder && <span className="block text-[10px]">{labourMins[it.recipe_id] ?? 0} min</span>}
                                         </td>
                                       )}
                                       <td className="px-3 py-3 text-right font-semibold">
@@ -661,16 +725,32 @@ export default function CostingPage() {
                                               <td className="px-3 py-2 text-right">
                                                 {p === null ? '—' : <span className={`rounded-full px-2 py-1 text-xs font-bold ${pctStyle(p)}`}>{p}%</span>}
                                               </td>
-                                              {hasRates && (
-                                                <td className="px-3 py-2 text-right text-[#6b5a52]">
-                                                  {s ? money(s.wages + s.overhead) : '—'}
+                                              {shareCol && (
+                                                <td className="px-3 py-2 text-right text-[#6b5a52]" onClick={(e) => e.stopPropagation()}>
+                                                  {isOrder ? (
+                                                    <label className="inline-flex items-center gap-1">
+                                                      <input
+                                                        className={`${input} w-16 text-right`}
+                                                        inputMode="numeric"
+                                                        value={minsEdits[r.recipe_id] ?? String(labourMins[r.recipe_id] ?? '')}
+                                                        onChange={(e) => setMinsEdits((x) => ({ ...x, [r.recipe_id]: e.target.value }))}
+                                                        onBlur={() => saveMinutes(r.recipe_id)}
+                                                        onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                                                      />
+                                                      min
+                                                    </label>
+                                                  ) : s ? (
+                                                    money(s.wages + s.overhead)
+                                                  ) : (
+                                                    '—'
+                                                  )}
                                                 </td>
                                               )}
                                               <td className="px-3 py-2 text-right font-semibold">{s ? <Profit vals={[s.profit]} /> : '—'}</td>
                                             </tr>
                                             {openKey === k && (
                                               <tr className="bg-[#faf7f2]">
-                                                <td colSpan={hasRates ? 6 : 5} className="px-10 pb-4">
+                                                <td colSpan={shareCol ? 6 : 5} className="px-10 pb-4">
                                                   {s && <SplitBar s={s} />}
                                                   <Breakdown
                                                     lines={lines[k]}

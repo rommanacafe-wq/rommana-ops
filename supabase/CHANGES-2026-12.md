@@ -93,3 +93,7 @@ Applied migrations (see Supabase → Database → Migrations):
 - `_item_unit_cost` now follows any active recipe that has an output item (not only prep batches), so recipes can be used inside platters.
 - Building-block recipes got a "(made)" output item in stock group "Not counted": Egg Croissant, Gaza/Yaffa Sandwich, Pistachio/Chocolate/Zaatar Croissant, Zaatar/Cheese Manaeesh, Fattoush, Rommana Salad, Sumac Chicken Salad, Basque & Biscoff Cheesecake, Basboosa Coconut, Yansoonia Half Tray, Layali Libnan.
 - 14 catering recipes from the Square "Catering" category (platters, catering salads, cakes, dessert trays), matched to their Square items.
+
+## Labour by time for catering & wholesale (2026-12-13)
+- `recipes.labour_minutes` (hands-on minutes per item; set to 30 for all catering & wholesale recipes) and `cost_settings.hourly_wage` (17.95 = Ontario minimum wage from Oct 2026).
+- Costs page: Catering & Wholesale tabs charge labour = minutes × hourly wage and no rent/overhead share. Wholesale has no card fee.
