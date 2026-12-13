@@ -25,6 +25,7 @@ const typeLabel: Record<string, string> = {
   food: 'Food',
   dessert: 'Dessert',
   catering_tray: 'Catering tray',
+  wholesale: 'Wholesale',
   event_prep_item: 'Event prep',
 }
 

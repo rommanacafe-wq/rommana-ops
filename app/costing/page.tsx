@@ -79,6 +79,8 @@ function pctStyle(p: number | null) {
 const typeTabs = [
   { key: 'drink', label: 'Drinks' },
   { key: 'food', label: 'Food & desserts' },
+  { key: 'catering', label: 'Catering' },
+  { key: 'wholesale', label: 'Wholesale' },
   { key: 'prep', label: 'Prep batches' },
 ] as const
 
@@ -98,7 +100,7 @@ export default function CostingPage() {
   // ---------- menu costs
   const [rows, setRows] = useState<CostRow[]>([])
   const [loadingRows, setLoadingRows] = useState(true)
-  const [kind, setKind] = useState<'drink' | 'food' | 'prep'>('drink')
+  const [kind, setKind] = useState<'drink' | 'food' | 'catering' | 'wholesale' | 'prep'>('drink')
   const [search, setSearch] = useState('')
   const [openCats, setOpenCats] = useState<Set<string>>(new Set())
   const [openItem, setOpenItem] = useState<string | null>(null)
@@ -203,7 +205,18 @@ export default function CostingPage() {
   const fixedTotal = wagesTotal + overheadTotal
 
   // ---------- menu cost helpers
-  const kindOf = (r: CostRow) => (r.recipe_type === 'drink' ? 'drink' : r.recipe_type === 'prep_batch' ? 'prep' : 'food')
+  const kindOf = (r: CostRow) =>
+    r.recipe_type === 'drink'
+      ? 'drink'
+      : r.recipe_type === 'prep_batch'
+        ? 'prep'
+        : r.recipe_type === 'catering_tray'
+          ? 'catering'
+          : r.recipe_type === 'wholesale'
+            ? 'wholesale'
+            : 'food'
+  // the café menu (drinks + food) drives the break-even maths; catering & wholesale are extra orders
+  const isMenu = (r: CostRow) => kindOf(r) === 'drink' || kindOf(r) === 'food'
   const keyOf = (r: CostRow) => `${r.recipe_id}|${r.size_label ?? ''}`
   const pct = (r: CostRow) => (r.price && r.price > 0 ? Math.round((r.unit_cost / r.price) * 1000) / 10 : null)
   const split = (r: CostRow) => {
@@ -234,7 +247,7 @@ export default function CostingPage() {
   }, {})
   const catNames = Object.keys(byCategory)
 
-  const priced = rows.filter((r) => kindOf(r) !== 'prep' && r.price && r.price > 0 && r.missing.length === 0)
+  const priced = rows.filter((r) => isMenu(r) && r.price && r.price > 0 && r.missing.length === 0)
   const avgPct = (k: string) => {
     const set = priced.filter((r) => kindOf(r) === k)
     if (!set.length) return null
@@ -244,7 +257,7 @@ export default function CostingPage() {
   const varRatio = avgFoodRatio !== null ? avgFoodRatio + CARD_FEE : null
   const breakEven = varRatio !== null && varRatio < 1 ? fixedTotal / (1 - varRatio) : null
   const profitAt = (s: number | null) => (s && varRatio !== null ? s * (1 - varRatio) - fixedTotal : null)
-  const noPrice = rows.filter((r) => kindOf(r) !== 'prep' && !r.price).length
+  const noPrice = rows.filter((r) => isMenu(r) && !r.price).length
   const withMissing = rows.filter((r) => r.missing.length > 0).length
 
   async function toggleLines(r: CostRow) {
@@ -693,7 +706,7 @@ export default function CostingPage() {
 
         {tab === 'charts' && (
           <Charts
-            rows={rows.filter((r) => kindOf(r) !== 'prep')}
+            rows={rows.filter(isMenu)}
             kindOf={kindOf}
             split={split}
             pct={pct}
