@@ -44,6 +44,8 @@ export default function LoginPage() {
   return (
     <main className="min-h-screen bg-[#f7f1e8] p-8">
       <div className="mx-auto max-w-md rounded-3xl border border-[#e7ddd1] bg-white p-8 shadow-sm">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/rommana-logo.png" alt="Rommana Café" width={88} height={88} className="mb-4 rounded-2xl" />
         <p className="mb-2 text-sm uppercase tracking-[0.2em] text-[#620b0b]">
           Rommana Ops
         </p>
