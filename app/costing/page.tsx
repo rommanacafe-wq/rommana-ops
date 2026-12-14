@@ -80,7 +80,6 @@ const typeTabs = [
   { key: 'drink', label: 'Drinks' },
   { key: 'food', label: 'Food & desserts' },
   { key: 'catering', label: 'Catering' },
-  { key: 'wholesale', label: 'Wholesale' },
   { key: 'prep', label: 'Prep batches' },
 ] as const
 

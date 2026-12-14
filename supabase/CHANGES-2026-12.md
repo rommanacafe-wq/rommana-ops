@@ -97,3 +97,8 @@ Applied migrations (see Supabase → Database → Migrations):
 ## Labour by time for catering & wholesale (2026-12-13)
 - `recipes.labour_minutes` (hands-on minutes per item; set to 30 for all catering & wholesale recipes) and `cost_settings.hourly_wage` (17.95 = Ontario minimum wage from Oct 2026).
 - Costs page: Catering & Wholesale tabs charge labour = minutes × hourly wage and no rent/overhead share. Wholesale has no card fee.
+
+## Wholesale (B2B) section (2026-12-13)
+- Tables (managers only): `wholesale_customers` (stage: lead → sample_sent → quoted → active / paused / lost, frequency, discount %, follow-up & next delivery dates), `wholesale_customer_prices` (special price per product), `wholesale_samples`, `wholesale_quotes` + `wholesale_quote_lines` (numbered from 1001), `wholesale_standing_items` (regular order), `wholesale_orders` + `wholesale_order_lines`.
+- RPCs: `accept_wholesale_quote(quote)` (quote → regular order + their prices, customer active), `create_wholesale_order(customer, date)` (delivery from the regular order at their prices; moves next_delivery on by the frequency).
+- Pages: /wholesale (Customers, Deliveries, Price list), /wholesale/[id], /wholesale/quote/[id] (printable). Wholesale tab removed from Costs.

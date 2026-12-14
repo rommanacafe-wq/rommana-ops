@@ -43,6 +43,7 @@ const sections: Section[] = [
     ],
   },
   { href: '/catering-orders', label: 'Catering', match: ['/catering-orders'] },
+  { href: '/wholesale', label: 'Wholesale', match: ['/wholesale'], managers: true },
   { href: '/sales', label: 'Sales', match: ['/sales'], managers: true },
 ]
 
