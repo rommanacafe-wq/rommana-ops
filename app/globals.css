@@ -12,11 +12,10 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* The app is designed for light colours only. Keep it light even when the phone or
+   computer is in dark mode, so text never turns white on the light cards. */
+:root {
+  color-scheme: only light;
 }
 
 body {
