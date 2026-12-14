@@ -102,3 +102,8 @@ Applied migrations (see Supabase → Database → Migrations):
 - Tables (managers only): `wholesale_customers` (stage: lead → sample_sent → quoted → active / paused / lost, frequency, discount %, follow-up & next delivery dates), `wholesale_customer_prices` (special price per product), `wholesale_samples`, `wholesale_quotes` + `wholesale_quote_lines` (numbered from 1001), `wholesale_standing_items` (regular order), `wholesale_orders` + `wholesale_order_lines`.
 - RPCs: `accept_wholesale_quote(quote)` (quote → regular order + their prices, customer active), `create_wholesale_order(customer, date)` (delivery from the regular order at their prices; moves next_delivery on by the frequency).
 - Pages: /wholesale (Customers, Deliveries, Price list), /wholesale/[id], /wholesale/quote/[id] (printable). Wholesale tab removed from Costs.
+
+## Events & booths (2026-12-14)
+- Tables (managers only): `booth_events`, `booth_event_costs`, `booth_event_items` (menu item + size or custom, price, expected qty), `booth_event_supplies` (packing list). Named booth_* because an old, unused `events` table (coffee-cart bookings) already exists.
+- RPC `booth_event_square_sales(event)`: Square sales on the event dates at locations other than the café (e.g. "Festivals").
+- Pages: /events (upcoming & past), /events/[id] (costs, menu, break-even, packing list, results).
