@@ -10,7 +10,7 @@ import { niceNumber, panByKey, piecesPerPan, PIECE_SIZES, madeBatches } from '@/
 import { type BoothEvent, type EventItem, money } from '@/lib/events'
 
 type Part = { id: string; item_id: string; recipe_id: string | null; inventory_item_id: string | null; qty_per: number; piece_size: number | null; by_tray: string | null }
-type Task = { id: string; task_date: string | null; title: string; recipe_id: string | null; batches: number | null; who: string | null; done: boolean }
+type Task = { id: string; task_date: string | null; title: string; recipe_id: string | null; batches: number | null; who: string | null; done: boolean; scale?: number | null; tray?: string | null }
 type Ing = { inventory_item_id: string; quantity: number; unit: string; size_label: string | null; is_optional: boolean }
 type Recipe = {
   id: string
@@ -321,22 +321,29 @@ export default function EventPrep({
       const d = notBefore(addDays(bake, -ahead))
       if (d < firstPrep) firstPrep = d
       const whole = Math.ceil(b - 1e-9)
-      rows.push({ task_date: d, title: `Prep ${r.name} – keep in the fridge`, recipe_id: rid, batches: whole, who: null })
+      rows.push({ task_date: d, title: `Prep ${r.name} – keep in the fridge`, recipe_id: rid, batches: whole, who: null, scale: whole })
     }
 
     // 2) shopping before any prep
     rows.push({ task_date: notBefore(addDays(firstPrep, -2)), title: 'Order / buy everything on the shopping list', recipe_id: null, batches: null, who: null })
 
     // 3) doughs & batters that can wait in the fridge, then the baking
+    // a menu item that's only taken from a batch (e.g. Biscoff Cookie = 1 from the cookie batch) isn't baked again
+    const isPack = (id: string) => /takeout|wrapping|cups|counter/i.test(stockById.get(id)?.stock_group ?? '')
+    const onlyFromBatches = (r: Recipe) =>
+      r.recipe_ingredients.length > 0 &&
+      r.recipe_ingredients.every((ing) => recipes.some((x) => x.output_inventory_item_id === ing.inventory_item_id) || isPack(ing.inventory_item_id))
     const baked = Object.entries(plan.batches).filter(([rid, b]) => {
       const r = recipeById.get(rid)
-      return r && b > 0 && !(r.recipe_type === 'prep_batch' && r.yield_unit !== 'piece')
+      return r && b > 0 && !(r.recipe_type === 'prep_batch' && r.yield_unit !== 'piece') && !onlyFromBatches(r)
     })
     for (const [rid, b] of baked) {
       const r = recipeById.get(rid)!
       const tp = plan.trays[rid]
       const whole = tp ? tp.n : Math.ceil(b - 1e-9)
       const bt = (n: number) => (tp ? null : n)
+      // batches of the recipe's own size, so the recipe tab can scale it (1 full tray = 4 quarter-tray batches)
+      const sc = (n: number) => (tp ? (n * panByKey(tp.key)!.area) / panByKey(r.pan_size)!.area : n)
       const shelf = r.shelf_life_days ?? 2
       const ahead = Number(r.make_ahead_days) || 0
       // baked on bake day if it still keeps on the last event day; otherwise split by day
@@ -356,8 +363,8 @@ export default function EventPrep({
       for (const x of bakes) {
         const forTxt = x.forDay ? ` (for ${nice(x.forDay)})` : ''
         if (ahead > 0)
-          rows.push({ task_date: notBefore(addDays(x.d, -ahead)), title: `Mix ${r.name}${trayWord(rid, x.n)}${forTxt} – dough/batter, keep in the fridge`, recipe_id: rid, batches: bt(x.n), who: null })
-        rows.push({ task_date: notBefore(x.d), title: `${ahead > 0 ? 'Bake' : 'Make & bake'} ${r.name}${trayWord(rid, x.n)}${forTxt}`, recipe_id: rid, batches: bt(x.n), who: null })
+          rows.push({ task_date: notBefore(addDays(x.d, -ahead)), title: `Mix ${r.name}${trayWord(rid, x.n)}${forTxt} – dough/batter, keep in the fridge`, recipe_id: rid, batches: bt(x.n), who: null, scale: sc(x.n), tray: tp?.key ?? null })
+        rows.push({ task_date: notBefore(x.d), title: `${ahead > 0 ? 'Bake' : 'Make & bake'} ${r.name}${trayWord(rid, x.n)}${forTxt}`, recipe_id: rid, batches: bt(x.n), who: null, scale: sc(x.n), tray: tp?.key ?? null })
       }
     }
 
@@ -366,7 +373,9 @@ export default function EventPrep({
     days.forEach((d, k) => {
       for (const it of boxed) {
         const n = Math.ceil((Number(it.expected_qty || 0) * factor) / days.length)
-        rows.push({ task_date: notBefore(k === 0 ? bake : addDays(d, -1)), title: `Cut, assemble & label ${n} × ${it.name} (for ${nice(d)})`, recipe_id: null, batches: null, who: null })
+        const hasTray = parts.some((p) => p.item_id === it.id && p.recipe_id && panByKey(recipeById.get(p.recipe_id)?.pan_size))
+        const verb = hasTray ? 'Cut, box & label' : 'Pack & label'
+        rows.push({ task_date: notBefore(k === 0 ? bake : addDays(d, -1)), title: `${verb} ${n} × ${it.name} (for ${nice(d)})`, recipe_id: null, batches: null, who: null })
       }
     })
     rows.push({ task_date: notBefore(addDays(start, -1)), title: 'Pack the car with the packing list', recipe_id: null, batches: null, who: null })
