@@ -49,6 +49,7 @@ type Recipe = {
   internal_notes: string | null
   status: string | null
   pan_size?: string | null
+  make_ahead_days?: number | null
   output_inventory_item_id?: string | null
   is_active?: boolean | null
   created_at: string
@@ -167,6 +168,7 @@ export default function RecipesPage() {
   const [editInternalNotes, setEditInternalNotes] = useState('')
   const [editStatus, setEditStatus] = useState('draft')
   const [editPanSize, setEditPanSize] = useState('')
+  const [editMakeAhead, setEditMakeAhead] = useState('')
   const [editIngredients, setEditIngredients] = useState<IngredientRow[]>([
     { inventory_item_id: '', search: '', quantity: '', unit: '' },
   ])
@@ -604,6 +606,7 @@ export default function RecipesPage() {
           internal_notes,
           status,
           pan_size,
+          make_ahead_days,
           created_at,
           recipe_ingredients (
             id,
@@ -697,6 +700,7 @@ export default function RecipesPage() {
       setEditInternalNotes(recipe.internal_notes || '')
       setEditStatus(recipe.status || 'draft')
       setEditPanSize(recipe.pan_size || '')
+      setEditMakeAhead(recipe.make_ahead_days ? String(recipe.make_ahead_days) : '')
       setEditIngredients(normalizedIngredients)
       setEditSteps(normalizedSteps)
     } catch (error) {
@@ -787,6 +791,7 @@ export default function RecipesPage() {
           internal_notes: editInternalNotes.trim() || null,
           status: editStatus,
           pan_size: editPanSize || null,
+          make_ahead_days: Number(editMakeAhead) > 0 ? Number(editMakeAhead) : null,
           updated_at: new Date().toISOString(),
         })
         .eq('id', selectedRecipe.id)
@@ -1460,6 +1465,17 @@ export default function RecipesPage() {
                         1 batch fills: {p.label}
                       </option>
                     ))}
+                  </select>
+                  <select
+                    value={editMakeAhead}
+                    onChange={(e) => setEditMakeAhead(e.target.value)}
+                    className="mt-2 w-full rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
+                    title="Used by event schedules: mix the dough/batter ahead, bake on bake day"
+                  >
+                    <option value="">Dough/batter: mix on the day it's baked</option>
+                    <option value="1">Dough/batter can be mixed 1 day ahead (fridge)</option>
+                    <option value="2">Dough/batter can be mixed 2 days ahead (fridge)</option>
+                    <option value="3">Dough/batter can be mixed 3 days ahead (fridge)</option>
                   </select>
                 </div>
 
