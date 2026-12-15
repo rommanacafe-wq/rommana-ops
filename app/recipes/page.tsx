@@ -60,10 +60,20 @@ type IngredientRow = {
   search: string
   quantity: string
   unit: string
+  // kept as-is when saving so drink sizes, "2 pumps" etc. aren't lost
+  size_label?: string | null
+  display_amount?: string | null
+  is_optional?: boolean
+  deduct_stock?: boolean
+  notes?: string | null
 }
 
 type StepRow = {
   instruction: string
+  step_title?: string | null
+  time_minutes?: number | null
+  quality_note?: string | null
+  reference_media_url?: string | null
 }
 
 const recipeTypes = [
@@ -245,6 +255,8 @@ export default function RecipesPage() {
     setIngredients((prev) =>
       prev.map((row, i) => {
         if (i !== index) return row
+        // a changed amount makes the old wording ("2 pumps") wrong, so drop it
+        if (field === 'quantity' || field === 'unit') return { ...row, [field]: value, display_amount: null }
         return { ...row, [field]: value }
       })
     )
@@ -588,6 +600,11 @@ export default function RecipesPage() {
             inventory_item_id,
             quantity,
             unit,
+            size_label,
+            display_amount,
+            is_optional,
+            deduct_stock,
+            notes,
             inventory_items (
               id,
               name,
@@ -597,7 +614,11 @@ export default function RecipesPage() {
           recipe_steps (
             id,
             step_number,
-            instruction
+            instruction,
+            step_title,
+            time_minutes,
+            quality_note,
+            reference_media_url
           )
         `)
         .eq('id', recipeId)
@@ -620,11 +641,17 @@ export default function RecipesPage() {
 
       const normalizedIngredients: IngredientRow[] =
         recipe.recipe_ingredients && recipe.recipe_ingredients.length > 0
-          ? recipe.recipe_ingredients.map((ingredient) => ({
+          ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            recipe.recipe_ingredients.map((ingredient: any) => ({
               inventory_item_id: ingredient.inventory_item_id,
               search: ingredient.inventory_items?.name || '',
               quantity: String(ingredient.quantity),
               unit: ingredient.unit,
+              size_label: ingredient.size_label ?? null,
+              display_amount: ingredient.display_amount ?? null,
+              is_optional: ingredient.is_optional ?? false,
+              deduct_stock: ingredient.deduct_stock ?? true,
+              notes: ingredient.notes ?? null,
             }))
           : [{ inventory_item_id: '', search: '', quantity: '', unit: '' }]
 
@@ -635,7 +662,14 @@ export default function RecipesPage() {
 
       const normalizedSteps: StepRow[] =
         sortedSteps.length > 0
-          ? sortedSteps.map((step) => ({ instruction: step.instruction }))
+          ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            sortedSteps.map((step: any) => ({
+              instruction: step.instruction,
+              step_title: step.step_title ?? null,
+              time_minutes: step.time_minutes ?? null,
+              quality_note: step.quality_note ?? null,
+              reference_media_url: step.reference_media_url ?? null,
+            }))
           : [{ instruction: '' }]
 
       setSelectedRecipe(recipe)
@@ -775,6 +809,11 @@ export default function RecipesPage() {
           inventory_item_id: item.inventory_item_id,
           quantity: Number(item.quantity),
           unit: item.unit.trim(),
+          size_label: item.size_label ?? null,
+          display_amount: item.display_amount ?? null,
+          is_optional: item.is_optional ?? false,
+          deduct_stock: item.deduct_stock ?? true,
+          notes: item.notes ?? null,
         }))
 
       if (ingredientRows.length > 0) {
@@ -804,6 +843,10 @@ export default function RecipesPage() {
           recipe_id: selectedRecipe.id,
           step_number: index + 1,
           instruction: step.instruction.trim(),
+          step_title: step.step_title ?? null,
+          time_minutes: step.time_minutes ?? null,
+          quality_note: step.quality_note ?? null,
+          reference_media_url: step.reference_media_url ?? null,
         }))
 
       if (stepRows.length > 0) {
@@ -1445,6 +1488,12 @@ export default function RecipesPage() {
                           className="grid gap-3 md:grid-cols-[2fr_1fr_1fr_auto]"
                         >
                           <div>
+                            {(row.size_label || row.display_amount) && (
+                              <div className="mb-1 flex flex-wrap gap-1 text-xs">
+                                {row.size_label && <span className="rounded-full bg-[#620b0b] px-2 py-0.5 font-semibold text-white">{row.size_label}</span>}
+                                {row.display_amount && <span className="rounded-full bg-[#f7f1e8] px-2 py-0.5 text-[#6b5a52]">shows as “{row.display_amount}”</span>}
+                              </div>
+                            )}
                             {renderInventoryPicker(
                               row,
                               (searchValue) => {
