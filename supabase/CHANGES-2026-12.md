@@ -142,3 +142,9 @@ Applied migrations (see Supabase → Database → Migrations):
 ## Make-ahead by what makes it rise
 - `recipes.make_ahead_type`: full (whole dough, fridge – baking powder only), dry_fat (dry mix + fat, no liquid – yeast stays asleep), dry (weigh the dry mix; batter on the day). Set: Dahdah & Makrouta dry_fat, Mabrousheh full, Qizha/Basboosa/Yansoonia dry, cookie batches full. Make-ahead notes added to those recipes; Dahdah/Makrouta steps updated.
 - Schedule titles follow it ("Rub the fat into the dry mix … NO liquid yet", "Weigh the dry mix …", "Add the liquid, mix & bake …"). Edit recipes has the matching choice.
+
+## Event schedule: times & durations
+- `booth_event_tasks.start_time`, `est_minutes`; `booth_events.day_start` (default 08:00), `oven_full_trays` (default 2).
+- ✨ Suggest estimates each task (shopping 2 h; prep by step times per pot/batch run; mixing by tray count; baking = oven loads × bake time; boxing ~1 min per dessert box) and lays them out one after another from the day's start. Each day shows the total and when it ends, in red over 12 h. Times and minutes can be edited per task; Recipes tab shows them.
+- Bake times filled in: Basboosa 30, cookie batches 14.
+- Bake earlier: per event and recipe ("Bake 1–3 days earlier", only offered when it still keeps to the last day), `booth_events.bake_offsets jsonb`. RIS: Makrouta & Mabrousheh baked Wed Dec 23.
