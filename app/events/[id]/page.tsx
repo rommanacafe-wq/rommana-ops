@@ -1,5 +1,6 @@
 'use client'
 
+import { searchList } from '@/lib/search'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -196,8 +197,7 @@ export default function EventPlanPage() {
     router.push('/events')
   }
 
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  const found = words.length ? options.filter((o) => words.every((w) => `${o.name} ${o.group}`.toLowerCase().includes(w))).slice(0, 15) : []
+  const found = searchList(options, query, (o) => `${o.name} ${o.group}`)
   const visitorsNeeded = ev.expected_visitors && n.breakEvenItems ? Math.round((n.breakEvenItems / ev.expected_visitors) * 100) : null
   const packed = supplies.filter((x) => x.packed).length
   const toPrepare = items.filter((i) => i.expected_qty > 0)
