@@ -18,6 +18,7 @@ export type BoothEvent = {
   outcome_notes: string | null
   extra_pct?: number
   tray_choices?: Record<string, string> | null
+  price_style?: string | null
 }
 export type EventCost = { id: string; event_id: string; category: string; label: string; amount: number; paid: boolean }
 export type EventItem = {

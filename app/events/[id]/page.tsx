@@ -51,6 +51,8 @@ export default function EventPlanPage() {
   const [newSupply, setNewSupply] = useState('')
   const [query, setQuery] = useState('')
   const [profitPct, setProfitPct] = useState('40') // profit to aim for, for suggested prices
+  const [style, setStyle] = useState<'standard' | 'premium'>('standard') // pricing for a normal booth or a premium event
+  const [madeIds, setMadeIds] = useState<Set<string>>(new Set()) // event items built from parts (boxes etc.)
   const [view, setView] = useState<'plan' | 'prep'>('plan')
 
   const load = useCallback(async () => {
@@ -68,6 +70,14 @@ export default function EventPlanPage() {
     setForm(e as BoothEvent)
     setCosts(((c as EventCost[]) ?? []).map((x) => ({ ...x, amount: Number(x.amount) })))
     setItems(((i as EventItem[]) ?? []).map((x) => ({ ...x, price: Number(x.price), expected_qty: Number(x.expected_qty) })))
+    const itemIds = ((i as EventItem[]) ?? []).map((x) => x.id)
+    if (itemIds.length) {
+      const { data: pr } = await supabase.from('booth_event_item_parts').select('item_id').in('item_id', itemIds)
+      setMadeIds(new Set(((pr as { item_id: string }[]) ?? []).map((x) => x.item_id)))
+    }
+    const ps = (e as BoothEvent).price_style === 'premium' ? 'premium' : 'standard'
+    setStyle(ps)
+    setProfitPct(ps === 'premium' ? '55' : '40')
     setSupplies((s as EventSupply[]) ?? [])
     setOptions(opts)
     if (st?.hourly_wage != null) setWage(Number(st.hourly_wage))
@@ -110,13 +120,23 @@ export default function EventPlanPage() {
   const ingredientsTotal = items.reduce((s, i) => s + unitCost(i) * Number(i.expected_qty || 0), 0)
   const fixedFactor = ingredientsTotal > 0 ? 1 + n.fixed / ingredientsTotal : 1
   const nicePrice = (x: number) => (x < 10 ? Math.ceil(x * 2) / 2 : Math.ceil(x))
+  // Premium events (e.g. RIS): gift-box pricing – ingredients + packaging about 15% of the price for things
+  // you make, 45% for things you resell (coffee bags…), and whole-dollar prices. Standard: 30% food cost.
   const suggest = (i: EventItem) => {
     const c = unitCost(i)
     if (!(c > 0)) return null
+    const made = !!i.recipe_id || madeIds.has(i.id)
+    const costShare = style === 'premium' ? (made ? 0.15 : 0.45) : made ? 0.3 : 0.6
     const keep = 1 - CARD_FEE - (Number(profitPct) || 0) / 100
     const coverAll = keep > 0 ? (c * fixedFactor) / keep : Infinity
     const breakEven = (c * fixedFactor) / (1 - CARD_FEE)
-    return { price: nicePrice(Math.max(coverAll, c / 0.3)), breakEven }
+    const raw = Math.max(coverAll, c / costShare)
+    return { price: style === 'premium' ? Math.ceil(raw) : nicePrice(raw), breakEven }
+  }
+  async function chooseStyle(v: 'standard' | 'premium') {
+    setStyle(v)
+    setProfitPct(v === 'premium' ? '55' : '40')
+    await supabase.from('booth_events').update({ price_style: v }).eq('id', id)
   }
   const s = statusOfEvent(ev.status)
   const set = (k: keyof BoothEvent, v: string | number | null) => setForm((f) => ({ ...f, [k]: v }))
@@ -432,6 +452,24 @@ export default function EventPlanPage() {
           <h2 className="mb-1 text-lg font-semibold">What you’re selling</h2>
           <p className="mb-3 text-sm text-[#6b5a52]">
             Prices start at your menu price – change them for the event. “Expected” is how many you think you’ll sell.
+          </p>
+          <div className="mb-2 flex flex-wrap items-center gap-1 text-sm font-semibold">
+            Suggested prices for:
+            {(
+              [
+                ['standard', 'Regular booth'],
+                ['premium', 'Premium event'],
+              ] as const
+            ).map(([k, l]) => (
+              <button key={k} onClick={() => chooseStyle(k)} className={`rounded-full px-3 py-1 ${style === k ? 'bg-[#2a1a1a] text-white' : 'bg-[#f7f1e8]'}`}>
+                {l}
+              </button>
+            ))}
+          </div>
+          <p className="mb-2 text-xs text-[#6b5a52]">
+            {style === 'premium'
+              ? 'Premium event (big convention, gift boxes): what you make is priced so ingredients + packaging are about 15% of the price; things you resell about 45%. Whole-dollar prices.'
+              : 'Regular booth: ingredients + packaging about 30% of the price for what you make, 60% for things you resell.'}
           </p>
           <label className="mb-3 flex flex-wrap items-center gap-2 text-sm">
             Suggested prices aim to keep
