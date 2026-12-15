@@ -98,6 +98,23 @@ export default function KitchenPage() {
     })()
   }, [staffLoading, supabase])
 
+  // links like /kitchen?recipe=<id>&batches=2 (from the "To prep" list on the home page)
+  useEffect(() => {
+    if (!recipes.length || selected) return
+    try {
+      const q = new URLSearchParams(window.location.search)
+      const r = recipes.find((x) => x.id === q.get('recipe'))
+      if (r) {
+        open(r)
+        const b = Number(q.get('batches'))
+        if (b > 0) setMult(b)
+      }
+    } catch {
+      /* ignore */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recipes])
+
   function open(r: Recipe) {
     setSelected(r)
     setMult(1)

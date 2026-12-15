@@ -114,7 +114,9 @@ export default function StockCountPage() {
     if (t === 'order' || t === 'count') setTab(t)
   }, [])
 
-  const isLow = (i: Item) => Number(i.reorder_level) > 0 && Number(i.current_quantity) <= Number(i.reorder_level)
+  // things made in house aren't ordered – they show on the home page under "To prep"
+  const isLow = (i: Item) =>
+    i.stock_group !== 'Prep (made in house)' && Number(i.reorder_level) > 0 && Number(i.current_quantity) <= Number(i.reorder_level)
   const noLevels = items.filter((i) => !Number(i.reorder_level)).length
 
   const searching = search.trim() !== ''
