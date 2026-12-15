@@ -280,6 +280,15 @@ export default function EventPrep({
     await supabase.from('booth_event_item_parts').delete().eq('id', p.id)
     load()
   }
+  // bake some recipes earlier than bake day (days before), e.g. long-keeping ones to free up the oven
+  const [bakeEarly, setBakeEarly] = useState<Record<string, number>>(ev.bake_offsets ?? {})
+  async function chooseBakeEarly(rid: string, days: number) {
+    const next = { ...bakeEarly }
+    if (days > 0) next[rid] = days
+    else delete next[rid]
+    setBakeEarly(next)
+    await supabase.from('booth_events').update({ bake_offsets: next }).eq('id', ev.id)
+  }
   async function chooseTray(rid: string, key: string) {
     const next = { ...trayChoice }
     if (key) next[rid] = key
@@ -361,8 +370,9 @@ export default function EventPrep({
       const ahead = Number(r.make_ahead_days) || 0
       // everything is baked before the event – nothing is baked once it starts.
       // Flag anything that won't still be good on the last day.
-      const keepsAll = (Date.parse(end) - Date.parse(bake)) / 86400000 < shelf
-      const bakes: { d: string; n: number }[] = [{ d: bake, n: whole }]
+      const myBake = addDays(bake, -(bakeEarly[rid] ?? 0))
+      const keepsAll = (Date.parse(end) - Date.parse(myBake)) / 86400000 < shelf
+      const bakes: { d: string; n: number }[] = [{ d: myBake, n: whole }]
       for (const x of bakes) {
         const forTxt = keepsAll ? '' : ` ⚠ keeps ${shelf} day${shelf === 1 ? '' : 's'} – check it lasts to ${nice(end)}`
         // what can be done ahead depends on what makes it rise:
@@ -641,6 +651,22 @@ export default function EventPrep({
                           <option value="half">Half trays</option>
                           <option value="full">Full trays</option>
                         </select>
+                        {(() => {
+                          // only offer earlier days that still keep to the last event day
+                          const span = ev.start_date ? Math.round((Date.parse(ev.end_date && ev.end_date > ev.start_date ? ev.end_date : ev.start_date) - Date.parse(bakeDate || ev.start_date)) / 86400000) : 0
+                          const max = Math.max(0, Math.min(3, (r.shelf_life_days ?? 0) - 1 - span))
+                          if (max < 1 && !bakeEarly[r.id]) return null
+                          return (
+                            <select className={`${input} py-1 text-sm`} value={bakeEarly[r.id] ?? 0} onChange={(e) => chooseBakeEarly(r.id, Number(e.target.value))}>
+                              <option value={0}>Bake on bake day</option>
+                              {[1, 2, 3].filter((n) => n <= Math.max(max, bakeEarly[r.id] ?? 0)).map((n) => (
+                                <option key={n} value={n}>
+                                  Bake {n} day{n === 1 ? '' : 's'} earlier
+                                </option>
+                              ))}
+                            </select>
+                          )
+                        })()}
                       </div>
                       <p className="mt-1 text-xs text-[#6b5a52]">
                         {tp.perTray > 0 ? `${Math.ceil(plan.sizedPcs[r.id] ?? 0)} pieces at ${tp.size}×${tp.size} in · each ${tp.label.split(' (')[0].toLowerCase()} cuts ${tp.perTray} · ` : ''}

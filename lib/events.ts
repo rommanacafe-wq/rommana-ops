@@ -22,6 +22,7 @@ export type BoothEvent = {
   bake_date?: string | null
   day_start?: string | null
   oven_full_trays?: number | null
+  bake_offsets?: Record<string, number> | null
 }
 export type EventCost = { id: string; event_id: string; category: string; label: string; amount: number; paid: boolean }
 export type EventItem = {

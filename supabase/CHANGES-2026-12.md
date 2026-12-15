@@ -147,3 +147,4 @@ Applied migrations (see Supabase → Database → Migrations):
 - `booth_event_tasks.start_time`, `est_minutes`; `booth_events.day_start` (default 08:00), `oven_full_trays` (default 2).
 - ✨ Suggest estimates each task (shopping 2 h; prep by step times per pot/batch run; mixing by tray count; baking = oven loads × bake time; boxing ~1 min per dessert box) and lays them out one after another from the day's start. Each day shows the total and when it ends, in red over 12 h. Times and minutes can be edited per task; Recipes tab shows them.
 - Bake times filled in: Basboosa 30, cookie batches 14.
+- Bake earlier: per event and recipe ("Bake 1–3 days earlier", only offered when it still keeps to the last day), `booth_events.bake_offsets jsonb`. RIS: Makrouta & Mabrousheh baked Wed Dec 23.
