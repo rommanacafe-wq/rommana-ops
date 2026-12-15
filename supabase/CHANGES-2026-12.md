@@ -152,3 +152,8 @@ Applied migrations (see Supabase → Database → Migrations):
 ## Qizha: yeast, no cocoa (tested Dec 15)
 - Qizha Tray: cocoa and baking powder removed; 8 g active dry yeast bloomed in the warm water; new Yeast and Rise (45–60 min) steps; make-ahead note: dry mix + olive oil the day before, no yeast/water. $4.84 a quarter tray.
 - Schedule estimates now add rise/rest step time before the oven.
+
+## Prep vs order
+- Stock → Need to order: items in "Prep (made in house)" are no longer listed (they're made, not ordered).
+- Home page: new **To prep** card – house-made items at/below their reorder level, how much is left, how many batches to make (up to the full level), tap to open the recipe in Kitchen already set to that many batches (`/kitchen?recipe=<id>&batches=<n>`).
+- Home "Low Stock" list and Stock tile count exclude prep items.

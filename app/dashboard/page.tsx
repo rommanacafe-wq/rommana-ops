@@ -68,12 +68,33 @@ export default async function DashboardPage() {
   // Only items with a reorder level set can be "low".
   const { data: lowStockItems } = await supabase
     .from('inventory_items')
-    .select('id, name, current_quantity, reorder_level, unit')
+    .select('id, name, current_quantity, reorder_level, par_level, unit, stock_group')
     .eq('is_active', true)
     .gt('reorder_level', 0)
 
-  const filteredLowStockItems = (lowStockItems || [])
-    .filter((item) => Number(item.current_quantity) <= Number(item.reorder_level))
+  const isPrep = (i: { stock_group: string | null }) => i.stock_group === 'Prep (made in house)'
+  const lowAll = (lowStockItems || []).filter((item) => Number(item.current_quantity) <= Number(item.reorder_level))
+
+  // Made in house and running low → staff need to prep it (with the recipe that makes it)
+  const prepLow = lowAll.filter(isPrep)
+  const { data: prepRecipes } = prepLow.length
+    ? await supabase
+        .from('recipes')
+        .select('id, name, yield_quantity, yield_unit, output_inventory_item_id')
+        .eq('is_active', true)
+        .in('output_inventory_item_id', prepLow.map((i) => i.id))
+    : { data: [] as { id: string; name: string; yield_quantity: number; yield_unit: string; output_inventory_item_id: string }[] }
+  const toPrep = prepLow
+    .map((i) => {
+      const r = (prepRecipes || []).find((x) => x.output_inventory_item_id === i.id)
+      const need = Math.max(Number(i.par_level) || Number(i.reorder_level) * 2, Number(i.reorder_level)) - Number(i.current_quantity)
+      const batches = r && Number(r.yield_quantity) > 0 ? Math.max(1, Math.ceil(need / Number(r.yield_quantity) - 1e-9)) : null
+      return { ...i, recipe: r ?? null, batches }
+    })
+    .sort((a, b) => Number(a.current_quantity) / Number(a.reorder_level) - Number(b.current_quantity) / Number(b.reorder_level))
+
+  const filteredLowStockItems = lowAll
+    .filter((item) => !isPrep(item))
     .sort(
       (a, b) =>
         Number(a.current_quantity) / Number(a.reorder_level) -
@@ -180,6 +201,44 @@ export default async function DashboardPage() {
 
         {/* Announcements + SOPs */}
         <DashboardOpsPanel />
+
+        {/* To prep – made in house and running low */}
+        <div className="mt-8 rounded-3xl border border-[#e7ddd1] bg-white p-6 shadow-sm">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-sm uppercase tracking-[0.2em] text-[#620b0b]">Kitchen</p>
+              <h2 className="mt-2 text-xl font-semibold text-[#2a1a1a]">To prep</h2>
+              <p className="text-sm text-[#6b5a52]">House-made things running low – make a batch. Tap one for the recipe.</p>
+            </div>
+            <Link href="/kitchen" className="rounded-xl bg-[#620b0b] px-4 py-2 text-sm font-bold text-white">
+              Kitchen
+            </Link>
+          </div>
+          {toPrep.length === 0 ? (
+            <p className="mt-5 rounded-2xl bg-[#faf7f2] p-4 text-sm text-[#6b5a52]">Nothing to prep right now.</p>
+          ) : (
+            <div className="mt-5 space-y-3">
+              {toPrep.map((item) => (
+                <Link
+                  key={item.id}
+                  href={item.recipe ? `/kitchen?recipe=${item.recipe.id}${item.batches ? `&batches=${item.batches}` : ''}` : '/kitchen'}
+                  className="flex items-center justify-between gap-3 rounded-2xl bg-[#faf7f2] px-4 py-3 hover:bg-[#f3ebe0]"
+                >
+                  <div>
+                    <p className="font-medium text-[#2a1a1a]">{item.name}</p>
+                    <p className="text-sm text-[#6b5a52]">
+                      {fmtQty(Number(item.current_quantity))} {item.unit} left
+                      {item.recipe && item.batches
+                        ? ` · make ${item.batches} batch${item.batches === 1 ? '' : 'es'} (${fmtQty(item.batches * Number(item.recipe.yield_quantity))} ${item.recipe.yield_unit})`
+                        : ''}
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-800">Prep</span>
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Low Stock */}
         <div className="mt-8 rounded-3xl border border-[#e7ddd1] bg-white p-6 shadow-sm">
