@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/utils/supabase/client'
 import StaffNav from '@/components/StaffNav'
 import { useStaff } from '@/lib/useStaff'
+import EventPrep from '@/components/EventPrep'
 import {
   type BoothEvent,
   type EventCost,
@@ -48,6 +49,7 @@ export default function EventPlanPage() {
   const [staffDraft, setStaffDraft] = useState({ people: '2', hours: '6' })
   const [newSupply, setNewSupply] = useState('')
   const [pick, setPick] = useState('')
+  const [view, setView] = useState<'plan' | 'prep'>('plan')
 
   const load = useCallback(async () => {
     const [{ data: e }, { data: c }, { data: i }, { data: s }, opts, { data: st }, { data: sq }] = await Promise.all([
@@ -211,6 +213,27 @@ export default function EventPlanPage() {
         </div>
         {msg && <p className="mb-4 rounded-xl bg-white p-3 text-sm font-semibold text-[#620b0b] shadow-sm">{msg}</p>}
 
+        <div className="mb-4 flex gap-2">
+          {(
+            [
+              ['plan', '📋 Plan & numbers'],
+              ['prep', '🧁 Prep & schedule'],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              onClick={() => setView(k)}
+              className={`rounded-full px-4 py-2 text-sm font-semibold ${view === k ? 'bg-[#2a1a1a] text-white' : 'bg-white shadow-sm'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {view === 'prep' && <EventPrep supabase={supabase} ev={ev} items={items} onCostsChanged={load} />}
+
+        {view === 'plan' && (
+        <>
         {/* The numbers */}
         <section className="mb-4 rounded-3xl bg-[#2a1a1a] p-5 text-white shadow-sm">
           <div className="grid gap-3 sm:grid-cols-4">
@@ -535,6 +558,8 @@ export default function EventPlanPage() {
             )}
           </div>
         </section>
+        </>
+        )}
       </div>
     </main>
   )

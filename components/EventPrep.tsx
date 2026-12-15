@@ -1,0 +1,535 @@
+'use client'
+
+// Prep & schedule for one event: what goes into each item (e.g. a sweet box), how many
+// batches to make, what to buy, and a day-by-day baking / packing schedule.
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { amountInItemUnits } from '@/lib/units'
+import { niceNumber } from '@/lib/pans'
+import { type BoothEvent, type EventItem, money } from '@/lib/events'
+
+type Part = { id: string; item_id: string; recipe_id: string | null; inventory_item_id: string | null; qty_per: number }
+type Task = { id: string; task_date: string | null; title: string; recipe_id: string | null; batches: number | null; who: string | null; done: boolean }
+type Ing = { inventory_item_id: string; quantity: number; unit: string; size_label: string | null; is_optional: boolean }
+type Recipe = {
+  id: string
+  name: string
+  recipe_type: string
+  yield_quantity: number
+  yield_unit: string
+  shelf_life_days: number | null
+  output_inventory_item_id: string | null
+  is_active: boolean
+  recipe_ingredients: Ing[]
+}
+type Item = {
+  id: string
+  name: string
+  unit: string
+  package_size: number | null
+  package_size_unit: string | null
+  current_quantity: number | null
+  stock_group: string | null
+  suppliers: { name: string } | null
+}
+
+const input = 'rounded-xl border border-[#d9cbbd] bg-white px-3 py-2 outline-none focus:border-[#620b0b]'
+const card = 'rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm'
+const btn = 'rounded-xl bg-[#620b0b] px-4 py-2 font-bold text-white disabled:opacity-40'
+const btn2 = 'rounded-xl border border-[#d9cbbd] bg-white px-3 py-2 text-sm font-semibold'
+
+const addDays = (iso: string, n: number) => {
+  const d = new Date(`${iso}T12:00`)
+  d.setDate(d.getDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+const nice = (iso: string | null) =>
+  iso ? new Date(`${iso}T12:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : 'No date'
+const round1 = (n: number) => Math.round(n * 10) / 10
+
+export default function EventPrep({
+  supabase,
+  ev,
+  items,
+  onCostsChanged,
+}: {
+  supabase: SupabaseClient
+  ev: BoothEvent & { extra_pct?: number }
+  items: EventItem[]
+  onCostsChanged: () => void
+}) {
+  const [parts, setParts] = useState<Part[]>([])
+  const [tasks, setTasks] = useState<Task[]>([])
+  const [recipes, setRecipes] = useState<Recipe[]>([])
+  const [stock, setStock] = useState<Item[]>([])
+  const [itemCost, setItemCost] = useState<Record<string, number>>({})
+  const [recipeCost, setRecipeCost] = useState<Record<string, number>>({})
+  const [extra, setExtra] = useState(String(ev.extra_pct ?? 10))
+  const [adding, setAdding] = useState<Record<string, string>>({})
+  const [newTask, setNewTask] = useState({ task_date: '', title: '' })
+  const [msg, setMsg] = useState('')
+
+  const load = useCallback(async () => {
+    const ids = items.map((i) => i.id)
+    const [{ data: p }, { data: t }, { data: r }, { data: s }, { data: uc }, { data: rc }] = await Promise.all([
+      ids.length ? supabase.from('booth_event_item_parts').select('*').in('item_id', ids) : Promise.resolve({ data: [] }),
+      supabase.from('booth_event_tasks').select('*').eq('event_id', ev.id).order('task_date', { nullsFirst: false }).order('created_at'),
+      supabase
+        .from('recipes')
+        .select('id, name, recipe_type, yield_quantity, yield_unit, shelf_life_days, output_inventory_item_id, is_active, recipe_ingredients(inventory_item_id, quantity, unit, size_label, is_optional)')
+        .in('recipe_type', ['food', 'dessert', 'prep_batch'])
+        .order('name'),
+      supabase.from('inventory_items').select('id, name, unit, package_size, package_size_unit, current_quantity, stock_group, suppliers(name)').eq('is_active', true).order('name'),
+      supabase.rpc('item_unit_costs'),
+      supabase.rpc('menu_cost_report'),
+    ])
+    setParts(((p as Part[]) ?? []).map((x) => ({ ...x, qty_per: Number(x.qty_per) })))
+    setTasks((t as Task[]) ?? [])
+    setRecipes(
+      ((r as Recipe[]) ?? [])
+        .filter((x) => x.is_active)
+        .map((x) => ({
+          ...x,
+          yield_quantity: Number(x.yield_quantity) || 1,
+          recipe_ingredients: (x.recipe_ingredients ?? []).map((i) => ({ ...i, quantity: Number(i.quantity) })),
+        })),
+    )
+    setStock(((s as unknown as Item[]) ?? []).map((x) => ({ ...x, current_quantity: Number(x.current_quantity ?? 0) })))
+    setItemCost(Object.fromEntries(((uc as { id: string; unit_cost: number | null }[]) ?? []).map((x) => [x.id, Number(x.unit_cost) || 0])))
+    // cost of 1 yield unit of each recipe (first size only)
+    const rcMap: Record<string, number> = {}
+    for (const row of (rc as { recipe_id: string; unit_cost: number }[]) ?? []) if (!(row.recipe_id in rcMap)) rcMap[row.recipe_id] = Number(row.unit_cost) || 0
+    setRecipeCost(rcMap)
+  }, [supabase, ev.id, items])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  const recipeById = useMemo(() => new Map(recipes.map((r) => [r.id, r])), [recipes])
+  const stockById = useMemo(() => new Map(stock.map((s) => [s.id, s])), [stock])
+  const prepByOutput = useMemo(() => new Map(recipes.filter((r) => r.output_inventory_item_id).map((r) => [r.output_inventory_item_id!, r])), [recipes])
+  const factor = 1 + (Number(extra) || 0) / 100
+
+  // ---------------- the maths ----------------
+  const plan = useMemo(() => {
+    const needUnits: Record<string, number> = {} // recipe id -> yield units needed
+    const needStock: Record<string, number> = {} // stock item id -> amount in its own unit
+    const addStock = (id: string, amt: number) => {
+      const prep = prepByOutput.get(id)
+      if (prep && prep.recipe_type === 'prep_batch') {
+        needUnits[prep.id] = (needUnits[prep.id] ?? 0) + amt
+      } else needStock[id] = (needStock[id] ?? 0) + amt
+    }
+    for (const it of items) {
+      const qty = Number(it.expected_qty || 0) * factor
+      const ps = parts.filter((p) => p.item_id === it.id)
+      if (ps.length) {
+        for (const p of ps) {
+          if (p.recipe_id) needUnits[p.recipe_id] = (needUnits[p.recipe_id] ?? 0) + qty * p.qty_per
+          else if (p.inventory_item_id) addStock(p.inventory_item_id, qty * p.qty_per)
+        }
+      } else if (it.recipe_id && recipeById.has(it.recipe_id)) {
+        needUnits[it.recipe_id] = (needUnits[it.recipe_id] ?? 0) + qty
+      }
+    }
+    // expand recipes into ingredients; prep batches found inside become batches too (a few levels deep)
+    const batches: Record<string, number> = {}
+    const done = new Set<string>()
+    // menu recipes first, then the prep batches they use (so a prep's total is complete before it's expanded)
+    for (let pass = 0; pass < 4; pass++) {
+      for (const [rid, units] of Object.entries({ ...needUnits })) {
+        if (done.has(rid)) continue
+        const r = recipeById.get(rid)
+        if (!r) continue
+        if (pass === 0 && r.recipe_type === 'prep_batch') continue
+        done.add(rid)
+        const b = Math.ceil((units / r.yield_quantity) * 100) / 100
+        batches[rid] = b
+        const whole = Math.ceil(b - 1e-9)
+        for (const ing of r.recipe_ingredients) {
+          if (ing.is_optional || ing.size_label) continue
+          const item = stockById.get(ing.inventory_item_id)
+          if (!item) continue
+          const amt = amountInItemUnits(item, ing.quantity * whole, ing.unit)
+          if (amt != null) addStock(item.id, amt)
+        }
+      }
+    }
+    return { needUnits, needStock, batches }
+  }, [items, parts, factor, recipeById, stockById, prepByOutput])
+
+  // cost of 1 of an event item from its parts
+  const partsCost = useCallback(
+    (itemId: string) =>
+      parts
+        .filter((p) => p.item_id === itemId)
+        .reduce((s, p) => s + p.qty_per * (p.recipe_id ? recipeCost[p.recipe_id] ?? 0 : itemCost[p.inventory_item_id!] ?? 0), 0),
+    [parts, recipeCost, itemCost],
+  )
+
+  // keep the event's cost per item in step with what's in it
+  async function syncCost(itemId: string) {
+    const it = items.find((i) => i.id === itemId)
+    if (!it || it.recipe_id) return
+    const c = Math.round(partsCost(itemId) * 100) / 100
+    if (Number(it.unit_cost ?? 0) !== c) {
+      await supabase.from('booth_event_items').update({ unit_cost: c }).eq('id', itemId)
+      onCostsChanged()
+    }
+  }
+  useEffect(() => {
+    if (!recipes.length) return
+    for (const it of items) if (!it.recipe_id && parts.some((p) => p.item_id === it.id)) syncCost(it.id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parts, recipeCost, itemCost])
+
+  // ---------------- actions ----------------
+  async function addPart(itemId: string) {
+    const v = adding[itemId]
+    if (!v) return
+    const [kind, id] = v.split(':')
+    const { error } = await supabase
+      .from('booth_event_item_parts')
+      .insert({ item_id: itemId, recipe_id: kind === 'r' ? id : null, inventory_item_id: kind === 's' ? id : null, qty_per: 1 })
+    if (error) return setMsg(error.message)
+    setAdding((a) => ({ ...a, [itemId]: '' }))
+    load()
+  }
+  async function updatePart(p: Part, qty: number) {
+    if (!(qty > 0)) return
+    setParts((ps) => ps.map((x) => (x.id === p.id ? { ...x, qty_per: qty } : x)))
+    await supabase.from('booth_event_item_parts').update({ qty_per: qty }).eq('id', p.id)
+  }
+  async function deletePart(p: Part) {
+    await supabase.from('booth_event_item_parts').delete().eq('id', p.id)
+    load()
+  }
+  async function saveExtra() {
+    await supabase.from('booth_events').update({ extra_pct: Number(extra) || 0 }).eq('id', ev.id)
+  }
+
+  async function suggestSchedule() {
+    if (!ev.start_date) return setMsg('Set the event date first (Details).')
+    const start = ev.start_date
+    const end = ev.end_date && ev.end_date > start ? ev.end_date : start
+    const days: string[] = []
+    for (let d = start; d <= end; d = addDays(d, 1)) days.push(d)
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' })
+    const notBefore = (d: string) => (d < today ? today : d)
+    const rows: Omit<Task, 'id' | 'done'>[] = []
+
+    rows.push({ task_date: notBefore(addDays(start, -6)), title: 'Order / buy everything on the shopping list', recipe_id: null, batches: null, who: null })
+
+    for (const [rid, b] of Object.entries(plan.batches)) {
+      const r = recipeById.get(rid)
+      if (!r || b <= 0) continue
+      const whole = Math.ceil(b - 1e-9)
+      const shelf = r.shelf_life_days ?? 2
+      if (r.recipe_type === 'prep_batch' || shelf >= 5) {
+        // keeps well: make it all ahead
+        rows.push({ task_date: notBefore(addDays(start, -Math.min(shelf - 1, 4))), title: `Make ${r.name}`, recipe_id: rid, batches: whole, who: null })
+      } else if (shelf <= 2 && days.length > 1) {
+        // short shelf life on a multi-day event: split, made the day before each event day
+        const per = Math.ceil(whole / days.length)
+        let left = whole
+        for (const d of days) {
+          if (left <= 0) break
+          const n = Math.min(per, left)
+          left -= n
+          rows.push({ task_date: notBefore(addDays(d, -1)), title: `Make ${r.name} (for ${nice(d)})`, recipe_id: rid, batches: n, who: null })
+        }
+      } else {
+        rows.push({ task_date: notBefore(addDays(start, -Math.min(shelf - 1, 2))), title: `Make ${r.name}`, recipe_id: rid, batches: whole, who: null })
+      }
+    }
+
+    const boxed = items.filter((i) => parts.some((p) => p.item_id === i.id))
+    for (const d of days) {
+      for (const it of boxed) {
+        const n = Math.ceil((Number(it.expected_qty || 0) * factor) / days.length)
+        rows.push({ task_date: notBefore(addDays(d, -1)), title: `Assemble & label ${n} × ${it.name} (for ${nice(d)})`, recipe_id: null, batches: null, who: null })
+      }
+    }
+    rows.push({ task_date: notBefore(addDays(start, -1)), title: 'Pack the car with the packing list', recipe_id: null, batches: null, who: null })
+
+    const { error } = await supabase.from('booth_event_tasks').insert(rows.map((r) => ({ ...r, event_id: ev.id })))
+    if (error) return setMsg(error.message)
+    load()
+  }
+  async function addTask() {
+    if (!newTask.title.trim()) return
+    const { error } = await supabase.from('booth_event_tasks').insert({ event_id: ev.id, task_date: newTask.task_date || null, title: newTask.title.trim() })
+    if (error) return setMsg(error.message)
+    setNewTask({ task_date: newTask.task_date, title: '' })
+    load()
+  }
+  async function updateTask(t: Task, patch: Partial<Task>) {
+    setTasks((ts) => ts.map((x) => (x.id === t.id ? { ...x, ...patch } : x)))
+    await supabase.from('booth_event_tasks').update(patch).eq('id', t.id)
+  }
+  async function deleteTask(t: Task) {
+    await supabase.from('booth_event_tasks').delete().eq('id', t.id)
+    load()
+  }
+  async function clearSchedule() {
+    if (!window.confirm('Remove every task in this schedule?')) return
+    await supabase.from('booth_event_tasks').delete().eq('event_id', ev.id)
+    load()
+  }
+
+  // ---------------- view ----------------
+  const pickable = recipes.filter((r) => r.recipe_type !== 'prep_batch' || r.yield_unit === 'piece')
+  const packaging = stock.filter((s) => /takeout|wrapping|cups|counter/i.test(s.stock_group ?? ''))
+  const otherStock = stock.filter((s) => !packaging.includes(s))
+  const label = (p: Part) => (p.recipe_id ? recipeById.get(p.recipe_id)?.name : stockById.get(p.inventory_item_id!)?.name) ?? '—'
+  const unitOf = (p: Part) => (p.recipe_id ? recipeById.get(p.recipe_id)?.yield_unit : stockById.get(p.inventory_item_id!)?.unit) ?? ''
+
+  const batchRows = Object.entries(plan.batches)
+    .map(([rid, b]) => ({ r: recipeById.get(rid)!, b, units: plan.needUnits[rid] ?? 0 }))
+    .filter((x) => x.r)
+    .sort((a, b) => Number(a.r.recipe_type === 'prep_batch') - Number(b.r.recipe_type === 'prep_batch') || a.r.name.localeCompare(b.r.name))
+  const shopping = Object.entries(plan.needStock)
+    .map(([id, need]) => {
+      const s = stockById.get(id)!
+      const have = Math.max(0, Number(s?.current_quantity ?? 0))
+      return { s, need, have, buy: Math.max(0, need - have) }
+    })
+    .filter((x) => x.s && x.need > 0)
+  const bySupplier = shopping.reduce<Record<string, typeof shopping>>((acc, x) => {
+    const k = x.s.suppliers?.name ?? 'No source set'
+    ;(acc[k] ??= []).push(x)
+    return acc
+  }, {})
+  const tasksByDate = tasks.reduce<Record<string, Task[]>>((acc, t) => {
+    ;(acc[t.task_date ?? ''] ??= []).push(t)
+    return acc
+  }, {})
+  const doneCount = tasks.filter((t) => t.done).length
+
+  return (
+    <div className="space-y-4">
+      {msg && <p className="rounded-xl bg-white p-3 text-sm font-semibold text-[#620b0b] shadow-sm">{msg}</p>}
+
+      {/* 1. what's in each item */}
+      <section className={card}>
+        <h2 className="text-lg font-semibold">1. What’s in each item</h2>
+        <p className="mb-3 text-sm text-[#6b5a52]">
+          Build each box from your recipes (counted in their pieces) and packaging. Its cost updates the event numbers.
+        </p>
+        {items.length === 0 && <p className="text-sm">Add what you’re selling on the Plan tab first.</p>}
+        <div className="space-y-4">
+          {items.map((it) => {
+            const ps = parts.filter((p) => p.item_id === it.id)
+            return (
+              <div key={it.id} className="rounded-2xl border border-[#eee6df] p-4">
+                <div className="mb-2 flex flex-wrap items-baseline gap-2">
+                  <b className="text-base">{it.name}</b>
+                  <span className="text-sm text-[#6b5a52]">
+                    {it.expected_qty} expected · sells {money(Number(it.price))}
+                  </span>
+                  {ps.length > 0 && (
+                    <span className="ml-auto text-sm">
+                      Cost <b>{money(partsCost(it.id))}</b> · left{' '}
+                      <b className="text-emerald-700">{money(Number(it.price) * 0.974 - partsCost(it.id))}</b> each
+                    </span>
+                  )}
+                </div>
+                {ps.length === 0 && it.recipe_id && (
+                  <p className="mb-2 text-xs text-[#6b5a52]">Sold as is – counted as {it.expected_qty} of this recipe. Add parts only if it’s a box or bundle.</p>
+                )}
+                {ps.map((p) => (
+                  <div key={p.id} className="mb-1 flex flex-wrap items-center gap-2 text-sm">
+                    <input className={`${input} w-20 text-right`} inputMode="decimal" defaultValue={p.qty_per} onBlur={(e) => updatePart(p, Number(e.target.value))} />
+                    <span className="w-16 text-[#6b5a52]">{unitOf(p)}</span>
+                    <span className="flex-1">
+                      {label(p)}
+                      {p.recipe_id ? '' : ' (stock)'}
+                    </span>
+                    <span className="w-20 text-right text-[#6b5a52]">
+                      {money(p.qty_per * (p.recipe_id ? recipeCost[p.recipe_id] ?? 0 : itemCost[p.inventory_item_id!] ?? 0))}
+                    </span>
+                    <button onClick={() => deletePart(p)} className="px-2 text-[#6b5a52]">
+                      ✕
+                    </button>
+                  </div>
+                ))}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <select className={`${input} min-w-[240px] flex-1 text-sm`} value={adding[it.id] ?? ''} onChange={(e) => setAdding((a) => ({ ...a, [it.id]: e.target.value }))}>
+                    <option value="">Add to this item…</option>
+                    <optgroup label="Recipes (made in house)">
+                      {pickable.map((r) => (
+                        <option key={r.id} value={`r:${r.id}`}>
+                          {r.name} ({r.yield_unit})
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Packaging">
+                      {packaging.map((s) => (
+                        <option key={s.id} value={`s:${s.id}`}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Other stock">
+                      {otherStock.map((s) => (
+                        <option key={s.id} value={`s:${s.id}`}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                  <button onClick={() => addPart(it.id)} disabled={!adding[it.id]} className={btn}>
+                    Add
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </section>
+
+      {/* 2. batches */}
+      <section className={card}>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <h2 className="flex-1 text-lg font-semibold">2. How much to make</h2>
+          <label className="flex items-center gap-2 text-sm">
+            Make extra
+            <input className={`${input} w-16 text-right`} inputMode="numeric" value={extra} onChange={(e) => setExtra(e.target.value)} onBlur={saveExtra} />% for samples &amp; breakage
+          </label>
+        </div>
+        {batchRows.length === 0 ? (
+          <p className="text-sm text-[#6b5a52]">Add recipes to your items above to see the batches.</p>
+        ) : (
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs uppercase text-[#6b5a52]">
+              <tr>
+                <th className="py-2">Recipe</th>
+                <th className="py-2 text-right">Needed</th>
+                <th className="py-2 text-right">1 batch makes</th>
+                <th className="py-2 text-right">Batches</th>
+                <th className="py-2 text-right">Keeps</th>
+              </tr>
+            </thead>
+            <tbody>
+              {batchRows.map(({ r, b, units }) => (
+                <tr key={r.id} className="border-t border-[#f1e9df]">
+                  <td className="py-2">
+                    <b>{r.name}</b>
+                    {r.recipe_type === 'prep_batch' && <span className="ml-2 rounded bg-[#f7f1e8] px-1.5 text-xs">prep</span>}
+                  </td>
+                  <td className="py-2 text-right">
+                    {round1(units)} {r.yield_unit}
+                  </td>
+                  <td className="py-2 text-right text-[#6b5a52]">
+                    {niceNumber(r.yield_quantity)} {r.yield_unit}
+                  </td>
+                  <td className="py-2 text-right text-base font-bold text-[#620b0b]">
+                    {Math.ceil(b - 1e-9)}
+                    {Math.abs(b - Math.round(b)) > 0.01 && <span className="block text-xs font-normal text-[#6b5a52]">({niceNumber(b)} exactly)</span>}
+                  </td>
+                  <td className="py-2 text-right text-[#6b5a52]">{r.shelf_life_days ? `${r.shelf_life_days} day${r.shelf_life_days === 1 ? '' : 's'}` : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <p className="mt-2 text-xs text-[#6b5a52]">Full batch amounts: Kitchen → Recipes → pick the recipe → ×batches.</p>
+      </section>
+
+      {/* 3. shopping */}
+      <section className={card}>
+        <h2 className="text-lg font-semibold">3. What you need (ingredients &amp; packaging)</h2>
+        <p className="mb-3 text-sm text-[#6b5a52]">Total for all the batches above, against what the app thinks is in stock. Do a stock count first for the best numbers.</p>
+        {shopping.length === 0 ? (
+          <p className="text-sm text-[#6b5a52]">Nothing yet.</p>
+        ) : (
+          Object.entries(bySupplier)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([sup, list]) => (
+              <div key={sup} className="mb-4">
+                <h3 className="mb-1 text-xs font-bold uppercase tracking-[0.15em] text-[#6b5a52]">{sup}</h3>
+                <table className="w-full text-sm">
+                  <tbody>
+                    {list
+                      .sort((a, b) => a.s.name.localeCompare(b.s.name))
+                      .map(({ s, need, have, buy }) => (
+                        <tr key={s.id} className="border-t border-[#f1e9df]">
+                          <td className="py-1.5">{s.name}</td>
+                          <td className="py-1.5 text-right">
+                            need {round1(need)} {s.unit}
+                          </td>
+                          <td className="py-1.5 text-right text-[#6b5a52]">
+                            have {round1(have)}
+                          </td>
+                          <td className={`py-1.5 text-right font-bold ${buy > 0 ? 'text-[#620b0b]' : 'text-emerald-700'}`}>
+                            {buy > 0 ? `buy ${Math.ceil(buy * 10) / 10} ${s.unit}` : 'enough ✓'}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            ))
+        )}
+      </section>
+
+      {/* 4. schedule */}
+      <section className={card}>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <h2 className="flex-1 text-lg font-semibold">
+            4. Schedule {tasks.length > 0 && <span className="text-sm font-normal text-[#6b5a52]">({doneCount}/{tasks.length} done)</span>}
+          </h2>
+          <button onClick={suggestSchedule} className={btn2}>
+            ✨ Suggest a schedule
+          </button>
+          {tasks.length > 0 && (
+            <button onClick={clearSchedule} className="px-2 text-xs text-[#6b5a52] underline">
+              clear
+            </button>
+          )}
+        </div>
+        <p className="mb-3 text-xs text-[#6b5a52]">
+          The suggestion uses each recipe’s shelf life: things that keep are made ahead, short-life items are made the day
+          before each event day. Change any date or add your own tasks.
+        </p>
+        {Object.entries(tasksByDate)
+          .sort(([a], [b]) => (a || '9999').localeCompare(b || '9999'))
+          .map(([d, ts]) => (
+            <div key={d || 'none'} className="mb-3">
+              <h3 className="mb-1 font-semibold">{nice(d || null)}</h3>
+              <ul className="space-y-1">
+                {ts.map((t) => (
+                  <li key={t.id} className="flex flex-wrap items-center gap-2 rounded-xl px-2 py-1 hover:bg-[#f7f1e8]">
+                    <input type="checkbox" className="h-5 w-5" checked={t.done} onChange={() => updateTask(t, { done: !t.done })} />
+                    <span className={`flex-1 ${t.done ? 'text-[#6b5a52] line-through' : ''}`}>
+                      {t.title}
+                      {t.batches ? <b> – {t.batches} batch{t.batches === 1 ? '' : 'es'}</b> : null}
+                    </span>
+                    <input className={`${input} w-28 py-1 text-sm`} placeholder="who" defaultValue={t.who ?? ''} onBlur={(e) => updateTask(t, { who: e.target.value || null })} />
+                    <input type="date" className={`${input} py-1 text-sm`} value={t.task_date ?? ''} onChange={(e) => updateTask(t, { task_date: e.target.value || null })} />
+                    <button onClick={() => deleteTask(t)} className="px-1 text-xs text-[#6b5a52]">
+                      ✕
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <input type="date" className={input} value={newTask.task_date} onChange={(e) => setNewTask({ ...newTask, task_date: e.target.value })} />
+          <input
+            className={`${input} min-w-[200px] flex-1`}
+            placeholder="Add a task, e.g. Print labels"
+            value={newTask.title}
+            onChange={(e) => setNewTask({ ...newTask, title: e.target.value })}
+            onKeyDown={(e) => e.key === 'Enter' && addTask()}
+          />
+          <button onClick={addTask} className={btn}>
+            Add
+          </button>
+        </div>
+      </section>
+    </div>
+  )
+}

@@ -16,6 +16,7 @@ export type BoothEvent = {
   notes: string | null
   actual_revenue: number | null
   outcome_notes: string | null
+  extra_pct?: number
 }
 export type EventCost = { id: string; event_id: string; category: string; label: string; amount: number; paid: boolean }
 export type EventItem = {
