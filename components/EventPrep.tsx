@@ -434,7 +434,9 @@ export default function EventPrep({
       // bake tasks: mixing/assembling + oven loads (oven is the slow part)
       const loads = fe > 0 ? Math.ceil(fe / oven - 1e-9) : Math.ceil(sc / Math.max(1, oven * 2) - 1e-9)
       const mixing = /^Bake /.test(t) ? 10 + 3 * Math.max(1, fe) : 15 + 6 * Math.max(1, fe || sc / 4)
-      return Math.round(mixing + loads * (bakeMin(r) + 5))
+      // rising / resting before the oven (e.g. yeast qizha 50 min) – trays rise while earlier loads bake, so count it once
+      const rise = (r.recipe_steps ?? []).filter((x) => /rise|rest|proof/i.test(x.step_title ?? '')).reduce((m, x) => m + (Number(x.time_minutes) || 0), 0)
+      return Math.round(mixing + rise + loads * (bakeMin(r) + 5))
     }
     const toMin = (hhmm: string) => {
       const [h, m] = hhmm.split(':').map(Number)
