@@ -359,7 +359,7 @@ export default function EventPrep({
         const kind = ahead > 0 ? r.make_ahead_type || 'full' : null
         const aheadTitle =
           kind === 'dry_fat'
-            ? `Rub the fat into the dry mix for ${r.name}${trayWord(rid, x.n)} – NO liquid yet, cover`
+            ? `Rub the fat into the dry mix for ${r.name}${trayWord(rid, x.n)} – NO liquid yet, cover at room temp (not the fridge)`
             : kind === 'dry'
               ? `Weigh the dry mix for ${r.name}${trayWord(rid, x.n)} – cover`
               : `Mix ${r.name} dough${trayWord(rid, x.n)} – keep in the fridge`
