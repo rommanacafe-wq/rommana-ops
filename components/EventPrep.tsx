@@ -67,6 +67,8 @@ export default function EventPrep({
   const [itemCost, setItemCost] = useState<Record<string, number>>({})
   const [recipeCost, setRecipeCost] = useState<Record<string, number>>({})
   const [extra, setExtra] = useState(String(ev.extra_pct ?? 10))
+  // which tray each tray recipe is baked in for this event (quarter / half / full); empty = pick for me
+  const [trayChoice, setTrayChoice] = useState<Record<string, string>>(ev.tray_choices ?? {})
   const [adding, setAdding] = useState<Record<string, string>>({})
   const [newTask, setNewTask] = useState({ task_date: '', title: '' })
   const [msg, setMsg] = useState('')
@@ -113,6 +115,21 @@ export default function EventPrep({
   const prepByOutput = useMemo(() => new Map(recipes.filter((r) => r.output_inventory_item_id).map((r) => [r.output_inventory_item_id!, r])), [recipes])
   const factor = 1 + (Number(extra) || 0) / 100
 
+  // Tray recipes: bake in whole trays. b = batches of the recipe's own pan needed.
+  const trayPlan = useCallback(
+    (r: Recipe, b: number) => {
+      const from = panByKey(r.pan_size)
+      if (!from || !['quarter', 'half', 'full'].includes(r.pan_size ?? '') || r.recipe_type === 'prep_batch') return null
+      const area = b * from.area // tray area needed
+      const auto = area >= 468 - 1e-6 ? 'full' : area >= 234 - 1e-6 ? 'half' : 'quarter'
+      const key = trayChoice[r.id] || auto
+      const to = panByKey(key)!
+      const n = Math.max(1, Math.ceil(area / to.area - 1e-9))
+      return { key, label: to.label, n, eq: (n * to.area) / from.area, auto: !trayChoice[r.id] }
+    },
+    [trayChoice],
+  )
+
   // A part can be a recipe cut to a set size (e.g. 2×2 in): turn its count into the recipe's own units.
   const unitsPer = useCallback(
     (p: Part) => {
@@ -154,6 +171,7 @@ export default function EventPrep({
     }
     // expand recipes into ingredients; prep batches found inside become batches too (a few levels deep)
     const batches: Record<string, number> = {}
+    const trays: Record<string, NonNullable<ReturnType<typeof trayPlan>>> = {}
     const done = new Set<string>()
     // menu recipes first, then the prep batches they use (so a prep's total is complete before it's expanded)
     for (let pass = 0; pass < 4; pass++) {
@@ -165,7 +183,9 @@ export default function EventPrep({
         done.add(rid)
         const b = Math.ceil((units / r.yield_quantity) * 100) / 100
         batches[rid] = b
-        const whole = Math.ceil(b - 1e-9)
+        const tp = trayPlan(r, b)
+        if (tp) trays[rid] = tp
+        const whole = tp ? tp.eq : Math.ceil(b - 1e-9)
         for (const ing of r.recipe_ingredients) {
           if (ing.is_optional || ing.size_label) continue
           const item = stockById.get(ing.inventory_item_id)
@@ -182,8 +202,8 @@ export default function EventPrep({
         }
       }
     }
-    return { needUnits, needStock, batches }
-  }, [items, parts, factor, recipes, recipeById, stockById, prepByOutput, unitsPer])
+    return { needUnits, needStock, batches, trays }
+  }, [items, parts, factor, recipes, recipeById, stockById, prepByOutput, unitsPer, trayPlan])
 
   const partCost = (p: Part) =>
     p.qty_per * (p.recipe_id ? (recipeCost[p.recipe_id] ?? 0) * unitsPer(p) : itemCost[p.inventory_item_id!] ?? 0)
@@ -240,6 +260,13 @@ export default function EventPrep({
     await supabase.from('booth_event_item_parts').delete().eq('id', p.id)
     load()
   }
+  async function chooseTray(rid: string, key: string) {
+    const next = { ...trayChoice }
+    if (key) next[rid] = key
+    else delete next[rid]
+    setTrayChoice(next)
+    await supabase.from('booth_events').update({ tray_choices: next }).eq('id', ev.id)
+  }
   async function saveExtra() {
     await supabase.from('booth_events').update({ extra_pct: Number(extra) || 0 }).eq('id', ev.id)
   }
@@ -259,11 +286,15 @@ export default function EventPrep({
     for (const [rid, b] of Object.entries(plan.batches)) {
       const r = recipeById.get(rid)
       if (!r || b <= 0) continue
-      const whole = Math.ceil(b - 1e-9)
+      const tp = plan.trays[rid]
+      // tray recipes are scheduled in trays ("Make Basboosa – 11 full trays"), others in batches
+      const whole = tp ? tp.n : Math.ceil(b - 1e-9)
+      const what = (n: number) => (tp ? ` – ${n} ${tp.label.split(' (')[0].toLowerCase()}${n === 1 ? '' : 's'}` : '')
+      const bt = (n: number) => (tp ? null : n)
       const shelf = r.shelf_life_days ?? 2
       if (r.recipe_type === 'prep_batch' || shelf >= 5) {
         // keeps well: make it all ahead
-        rows.push({ task_date: notBefore(addDays(start, -Math.min(shelf - 1, 4))), title: `Make ${r.name}`, recipe_id: rid, batches: whole, who: null })
+        rows.push({ task_date: notBefore(addDays(start, -Math.min(shelf - 1, 4))), title: `Make ${r.name}${what(whole)}`, recipe_id: rid, batches: bt(whole), who: null })
       } else if (shelf <= 2 && days.length > 1) {
         // short shelf life on a multi-day event: split, made the day before each event day
         const per = Math.ceil(whole / days.length)
@@ -272,10 +303,10 @@ export default function EventPrep({
           if (left <= 0) break
           const n = Math.min(per, left)
           left -= n
-          rows.push({ task_date: notBefore(addDays(d, -1)), title: `Make ${r.name} (for ${nice(d)})`, recipe_id: rid, batches: n, who: null })
+          rows.push({ task_date: notBefore(addDays(d, -1)), title: `Make ${r.name}${what(n)} (for ${nice(d)})`, recipe_id: rid, batches: bt(n), who: null })
         }
       } else {
-        rows.push({ task_date: notBefore(addDays(start, -Math.min(shelf - 1, 2))), title: `Make ${r.name}`, recipe_id: rid, batches: whole, who: null })
+        rows.push({ task_date: notBefore(addDays(start, -Math.min(shelf - 1, 2))), title: `Make ${r.name}${what(whole)}`, recipe_id: rid, batches: bt(whole), who: null })
       }
     }
 
@@ -461,40 +492,55 @@ export default function EventPrep({
         {batchRows.length === 0 ? (
           <p className="text-sm text-[#6b5a52]">Add recipes to your items above to see the batches.</p>
         ) : (
-          <table className="w-full text-sm">
-            <thead className="text-left text-xs uppercase text-[#6b5a52]">
-              <tr>
-                <th className="py-2">Recipe</th>
-                <th className="py-2 text-right">Needed</th>
-                <th className="py-2 text-right">1 batch makes</th>
-                <th className="py-2 text-right">Batches</th>
-                <th className="py-2 text-right">Keeps</th>
-              </tr>
-            </thead>
-            <tbody>
-              {batchRows.map(({ r, b, units }) => (
-                <tr key={r.id} className="border-t border-[#f1e9df]">
-                  <td className="py-2">
-                    <b>{r.name}</b>
-                    {r.recipe_type === 'prep_batch' && <span className="ml-2 rounded bg-[#f7f1e8] px-1.5 text-xs">prep</span>}
-                  </td>
-                  <td className="py-2 text-right">
-                    {round1(units)} {r.yield_unit}
-                  </td>
-                  <td className="py-2 text-right text-[#6b5a52]">
-                    {niceNumber(r.yield_quantity)} {r.yield_unit}
-                  </td>
-                  <td className="py-2 text-right text-base font-bold text-[#620b0b]">
-                    {Math.ceil(b - 1e-9)}
-                    {Math.abs(b - Math.round(b)) > 0.01 && <span className="block text-xs font-normal text-[#6b5a52]">({niceNumber(b)} exactly)</span>}
-                  </td>
-                  <td className="py-2 text-right text-[#6b5a52]">{r.shelf_life_days ? `${r.shelf_life_days} day${r.shelf_life_days === 1 ? '' : 's'}` : '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="space-y-2">
+            {batchRows.map(({ r, b, units }) => {
+              const tp = plan.trays[r.id]
+              const base = panByKey(r.pan_size)
+              return (
+                <div key={r.id} className="rounded-xl border border-[#eadfd3] p-3 text-sm">
+                  <div className="flex items-start gap-2">
+                    <b className="flex-1">
+                      {r.name}
+                      {r.recipe_type === 'prep_batch' && <span className="ml-2 rounded bg-[#f7f1e8] px-1.5 text-xs font-normal">prep</span>}
+                    </b>
+                    <span className="text-xs text-[#6b5a52]">keeps {r.shelf_life_days ? `${r.shelf_life_days} day${r.shelf_life_days === 1 ? '' : 's'}` : '—'}</span>
+                  </div>
+                  {tp && base ? (
+                    <>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <span className="text-lg font-bold text-[#620b0b]">
+                          Make {tp.n} {tp.label.split(' (')[0].toLowerCase()}
+                          {tp.n === 1 ? '' : 's'}
+                        </span>
+                        <select className={`${input} py-1 text-sm`} value={trayChoice[r.id] ?? ''} onChange={(e) => chooseTray(r.id, e.target.value)}>
+                          <option value="">Best tray size</option>
+                          <option value="quarter">Quarter trays</option>
+                          <option value="half">Half trays</option>
+                          <option value="full">Full trays</option>
+                        </select>
+                      </div>
+                      <p className="mt-1 text-xs text-[#6b5a52]">
+                        Needed: {niceNumber(Math.round(b * 100) / 100)} × the {base.label.split(' (')[0].toLowerCase()} recipe
+                        {tp.key !== r.pan_size ? ` · each ${tp.label.split(' (')[0].toLowerCase()} = ${niceNumber(panByKey(tp.key)!.area / base.area)}× the recipe` : ''}
+                        {tp.eq - b > 0.05 ? ` · ${niceNumber(Math.round((tp.eq - b) * 100) / 100)} recipe extra from rounding up` : ''}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <div className="mt-2 text-lg font-bold text-[#620b0b]">
+                        Make {Math.ceil(b - 1e-9)} batch{Math.ceil(b - 1e-9) === 1 ? '' : 'es'}
+                      </div>
+                      <p className="mt-1 text-xs text-[#6b5a52]">
+                        Needed: {round1(units)} {r.yield_unit} · 1 batch makes {niceNumber(r.yield_quantity)} {r.yield_unit}
+                      </p>
+                    </>
+                  )}
+                </div>
+              )
+            })}
+          </div>
         )}
-        <p className="mt-2 text-xs text-[#6b5a52]">Full batch amounts: Kitchen → Recipes → pick the recipe → ×batches.</p>
+        <p className="mt-2 text-xs text-[#6b5a52]">Amounts for each tray: Kitchen → pick the recipe → Tray size. The shopping list below uses these trays.</p>
       </section>
 
       {/* 3. shopping */}

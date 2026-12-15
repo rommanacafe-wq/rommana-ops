@@ -123,3 +123,8 @@ Applied migrations (see Supabase → Database → Migrations):
 - Wholesale/catering dessert trays switched to these units (Basboosa, Basque, Biscoff, Carrot Cake, Milk Cake, Tahini Brownie, Yansoonia). Fixes Carrot Cake wholesale, which was costed as 1 piece. Labour stays by time (`labour_minutes`).
 - Events: a recipe part can be counted by the quarter / half / full tray (`booth_event_item_parts.by_tray`).
 - Yansoonia: one base recipe, "Yansoonia Quarter Tray" (24 pcs at 2×2); old Full Tray and 12inch hidden.
+
+## Events: bake in whole trays
+- "How much to make" shows tray recipes as whole trays (best size picked automatically: full trays once a full tray is needed), with a per-recipe Quarter/Half/Full choice saved on the event (`booth_events.tray_choices jsonb`). Shopping list and suggested schedule use the chosen trays ("Make Basboosa – 11 full trays").
+- Cards instead of a wide table on phones.
+- Search: ignore apostrophes; prep batches can be sold by the bottle (PR #34).
