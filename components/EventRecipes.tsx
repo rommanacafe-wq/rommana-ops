@@ -163,7 +163,7 @@ export default function EventRecipes({ supabase, ev }: { supabase: SupabaseClien
               const base = r ? panByKey(r.pan_size) : null
               const tray = panByKey(t.tray)
               const trays = tray && base ? Math.round((scale * base.area) / tray.area) : null
-              const mixOnly = /^Mix /.test(t.title)
+              const mixOnly = /^(Mix |Rub |Weigh )/.test(t.title)
               return (
                 <div key={t.id} className={`rounded-2xl border p-3 ${t.done ? 'border-emerald-200 bg-emerald-50/50' : 'border-[#eadfd3]'}`}>
                   <div className="flex items-start gap-3">

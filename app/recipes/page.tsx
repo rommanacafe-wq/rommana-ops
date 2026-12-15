@@ -50,6 +50,7 @@ type Recipe = {
   status: string | null
   pan_size?: string | null
   make_ahead_days?: number | null
+  make_ahead_type?: string | null
   output_inventory_item_id?: string | null
   is_active?: boolean | null
   created_at: string
@@ -169,6 +170,7 @@ export default function RecipesPage() {
   const [editStatus, setEditStatus] = useState('draft')
   const [editPanSize, setEditPanSize] = useState('')
   const [editMakeAhead, setEditMakeAhead] = useState('')
+  const [editMakeAheadType, setEditMakeAheadType] = useState('')
   const [editIngredients, setEditIngredients] = useState<IngredientRow[]>([
     { inventory_item_id: '', search: '', quantity: '', unit: '' },
   ])
@@ -607,6 +609,7 @@ export default function RecipesPage() {
           status,
           pan_size,
           make_ahead_days,
+          make_ahead_type,
           created_at,
           recipe_ingredients (
             id,
@@ -701,6 +704,7 @@ export default function RecipesPage() {
       setEditStatus(recipe.status || 'draft')
       setEditPanSize(recipe.pan_size || '')
       setEditMakeAhead(recipe.make_ahead_days ? String(recipe.make_ahead_days) : '')
+      setEditMakeAheadType(recipe.make_ahead_type || '')
       setEditIngredients(normalizedIngredients)
       setEditSteps(normalizedSteps)
     } catch (error) {
@@ -792,6 +796,7 @@ export default function RecipesPage() {
           status: editStatus,
           pan_size: editPanSize || null,
           make_ahead_days: Number(editMakeAhead) > 0 ? Number(editMakeAhead) : null,
+          make_ahead_type: Number(editMakeAhead) > 0 ? editMakeAheadType || 'full' : null,
           updated_at: new Date().toISOString(),
         })
         .eq('id', selectedRecipe.id)
@@ -1473,10 +1478,21 @@ export default function RecipesPage() {
                     title="Used by event schedules: mix the dough/batter ahead, bake on bake day"
                   >
                     <option value="">Dough/batter: mix on the day it's baked</option>
-                    <option value="1">Dough/batter can be mixed 1 day ahead (fridge)</option>
-                    <option value="2">Dough/batter can be mixed 2 days ahead (fridge)</option>
-                    <option value="3">Dough/batter can be mixed 3 days ahead (fridge)</option>
+                    <option value="1">Can be started 1 day ahead</option>
+                    <option value="2">Can be started 2 days ahead</option>
+                    <option value="3">Can be started 3 days ahead</option>
                   </select>
+                  {Number(editMakeAhead) > 0 && (
+                    <select
+                      value={editMakeAheadType || 'full'}
+                      onChange={(e) => setEditMakeAheadType(e.target.value)}
+                      className="mt-2 w-full rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
+                    >
+                      <option value="full">Ahead: the whole dough (baking powder only) – fridge</option>
+                      <option value="dry_fat">Ahead: dry mix + fat only, no liquid (has yeast)</option>
+                      <option value="dry">Ahead: weigh the dry mix only (batter mixed on the day)</option>
+                    </select>
+                  )}
                 </div>
 
                 <div>

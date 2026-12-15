@@ -23,6 +23,7 @@ type Recipe = {
   is_active: boolean
   pan_size: string | null
   make_ahead_days: number | null
+  make_ahead_type: string | null
   recipe_ingredients: Ing[]
 }
 type Item = {
@@ -81,7 +82,7 @@ export default function EventPrep({
       supabase.from('booth_event_tasks').select('*').eq('event_id', ev.id).order('task_date', { nullsFirst: false }).order('created_at'),
       supabase
         .from('recipes')
-        .select('id, name, recipe_type, yield_quantity, yield_unit, shelf_life_days, output_inventory_item_id, is_active, pan_size, make_ahead_days, recipe_ingredients(inventory_item_id, quantity, unit, size_label, is_optional)')
+        .select('id, name, recipe_type, yield_quantity, yield_unit, shelf_life_days, output_inventory_item_id, is_active, pan_size, make_ahead_days, make_ahead_type, recipe_ingredients(inventory_item_id, quantity, unit, size_label, is_optional)')
         .in('recipe_type', ['food', 'dessert', 'prep_batch'])
         .order('name'),
       supabase.from('inventory_items').select('id, name, unit, package_size, package_size_unit, current_quantity, stock_group, suppliers(name)').eq('is_active', true).order('name'),
@@ -352,9 +353,25 @@ export default function EventPrep({
       const bakes: { d: string; n: number }[] = [{ d: bake, n: whole }]
       for (const x of bakes) {
         const forTxt = keepsAll ? '' : ` ⚠ keeps ${shelf} day${shelf === 1 ? '' : 's'} – check it lasts to ${nice(end)}`
-        if (ahead > 0)
-          rows.push({ task_date: notBefore(addDays(x.d, -ahead)), title: `Mix ${r.name}${trayWord(rid, x.n)}${forTxt} – dough/batter, keep in the fridge`, recipe_id: rid, batches: bt(x.n), who: null, scale: sc(x.n), tray: tp?.key ?? null })
-        rows.push({ task_date: notBefore(x.d), title: `${ahead > 0 ? 'Bake' : 'Make & bake'} ${r.name}${trayWord(rid, x.n)}${forTxt}`, recipe_id: rid, batches: bt(x.n), who: null, scale: sc(x.n), tray: tp?.key ?? null })
+        // what can be done ahead depends on what makes it rise:
+        // full = whole dough in the fridge (baking powder only); dry_fat = dry mix + fat, no liquid (yeast stays asleep);
+        // dry = weigh the dry mix only (batters best mixed fresh)
+        const kind = ahead > 0 ? r.make_ahead_type || 'full' : null
+        const aheadTitle =
+          kind === 'dry_fat'
+            ? `Rub the fat into the dry mix for ${r.name}${trayWord(rid, x.n)} – NO liquid yet, cover`
+            : kind === 'dry'
+              ? `Weigh the dry mix for ${r.name}${trayWord(rid, x.n)} – cover`
+              : `Mix ${r.name} dough${trayWord(rid, x.n)} – keep in the fridge`
+        const bakeTitle =
+          kind === 'dry_fat' || kind === 'dry'
+            ? `Add the liquid, mix & bake ${r.name}${trayWord(rid, x.n)}`
+            : kind === 'full'
+              ? `Bake ${r.name}${trayWord(rid, x.n)}`
+              : `Make & bake ${r.name}${trayWord(rid, x.n)}`
+        if (kind)
+          rows.push({ task_date: notBefore(addDays(x.d, -ahead)), title: aheadTitle + forTxt, recipe_id: rid, batches: bt(x.n), who: null, scale: sc(x.n), tray: tp?.key ?? null })
+        rows.push({ task_date: notBefore(x.d), title: bakeTitle + forTxt, recipe_id: rid, batches: bt(x.n), who: null, scale: sc(x.n), tray: tp?.key ?? null })
       }
     }
 

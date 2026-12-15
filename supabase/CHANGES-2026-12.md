@@ -138,3 +138,7 @@ Applied migrations (see Supabase → Database → Migrations):
 - New tab next to Prep & schedule: the schedule day by day, each task with its recipe scaled to what it makes (e.g. 9 full trays = 36 × the quarter-tray recipe, with amounts per tray), tick ingredients (saved on the device) and tick tasks done (shared).
 - `booth_event_tasks.scale` / `tray` saved by ✨ Suggest.
 - Suggest: menu items only taken from a batch (Biscoff Cookie = 1 from the batch) no longer get their own bake task; packing tasks say "Pack & label" unless a tray dessert needs cutting.
+
+## Make-ahead by what makes it rise
+- `recipes.make_ahead_type`: full (whole dough, fridge – baking powder only), dry_fat (dry mix + fat, no liquid – yeast stays asleep), dry (weigh the dry mix; batter on the day). Set: Dahdah & Makrouta dry_fat, Mabrousheh full, Qizha/Basboosa/Yansoonia dry, cookie batches full. Make-ahead notes added to those recipes; Dahdah/Makrouta steps updated.
+- Schedule titles follow it ("Rub the fat into the dry mix … NO liquid yet", "Weigh the dry mix …", "Add the liquid, mix & bake …"). Edit recipes has the matching choice.
