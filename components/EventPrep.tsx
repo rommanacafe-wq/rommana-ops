@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { amountInItemUnits } from '@/lib/units'
+import { searchList } from '@/lib/search'
 import { niceNumber, panByKey, piecesPerPan, PIECE_SIZES, madeBatches } from '@/lib/pans'
 import { type BoothEvent, type EventItem, money } from '@/lib/events'
 
@@ -321,10 +322,7 @@ export default function EventPrep({
     ...packaging.map((x) => ({ value: `s:${x.id}`, name: x.name, group: 'Packaging' })),
     ...otherStock.map((x) => ({ value: `s:${x.id}`, name: x.name, group: 'Stock' })),
   ]
-  const searchOptions = (q: string) => {
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-    return allOptions.filter((o) => words.every((w) => o.name.toLowerCase().includes(w))).slice(0, 12)
-  }
+  const searchOptions = (q: string) => searchList(allOptions, q, (o) => `${o.name} ${o.group}`)
   const label = (p: Part) => (p.recipe_id ? recipeById.get(p.recipe_id)?.name : stockById.get(p.inventory_item_id!)?.name) ?? '—'
   const unitOf = (p: Part) => (p.recipe_id ? recipeById.get(p.recipe_id)?.yield_unit : stockById.get(p.inventory_item_id!)?.unit) ?? ''
   const panOf = (p: Part) => (p.recipe_id ? panByKey(recipeById.get(p.recipe_id)?.pan_size) : null)

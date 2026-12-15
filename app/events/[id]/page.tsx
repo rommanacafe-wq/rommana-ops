@@ -1,5 +1,6 @@
 'use client'
 
+import { searchList } from '@/lib/search'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -154,6 +155,19 @@ export default function EventPlanPage() {
     } else {
       const o = costMap.get(pick)
       if (!o) return
+      if (o.prep) {
+        // a house-made batch (e.g. za'atar syrup) sold in bottles/jars: an item made of that batch
+        const { data: row, error } = await supabase
+          .from('booth_event_items')
+          .insert({ event_id: ev!.id, name: `${o.name} – bottle`, price: 0, unit_cost: 0, expected_qty: 10 })
+          .select('id')
+          .single()
+        if (error || !row) return setMsg(error?.message ?? 'Could not add')
+        await supabase.from('booth_event_item_parts').insert({ item_id: row.id, recipe_id: o.recipe_id, qty_per: 250 })
+        setMsg(`Added ${o.name} – bottle with 250 per bottle. In 🧁 Prep & schedule, change the amount per bottle and add the bottle/jar.`)
+        setQuery('')
+        return load()
+      }
       const { error } = await supabase
         .from('booth_event_items')
         .insert({ event_id: ev!.id, recipe_id: o.recipe_id, size_label: o.size_label, name: o.name, price: o.price ?? 0, expected_qty: 20 })
@@ -196,8 +210,7 @@ export default function EventPlanPage() {
     router.push('/events')
   }
 
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  const found = words.length ? options.filter((o) => words.every((w) => `${o.name} ${o.group}`.toLowerCase().includes(w))).slice(0, 15) : []
+  const found = searchList(options, query, (o) => `${o.name} ${o.group}`)
   const visitorsNeeded = ev.expected_visitors && n.breakEvenItems ? Math.round((n.breakEvenItems / ev.expected_visitors) * 100) : null
   const packed = supplies.filter((x) => x.packed).length
   const toPrepare = items.filter((i) => i.expected_qty > 0)
