@@ -23,6 +23,7 @@ type Recipe = {
   is_active: boolean
   pan_size: string | null
   make_ahead_days: number | null
+  make_ahead_type: string | null
   recipe_ingredients: Ing[]
 }
 type Item = {
@@ -81,7 +82,7 @@ export default function EventPrep({
       supabase.from('booth_event_tasks').select('*').eq('event_id', ev.id).order('task_date', { nullsFirst: false }).order('created_at'),
       supabase
         .from('recipes')
-        .select('id, name, recipe_type, yield_quantity, yield_unit, shelf_life_days, output_inventory_item_id, is_active, pan_size, make_ahead_days, recipe_ingredients(inventory_item_id, quantity, unit, size_label, is_optional)')
+        .select('id, name, recipe_type, yield_quantity, yield_unit, shelf_life_days, output_inventory_item_id, is_active, pan_size, make_ahead_days, make_ahead_type, recipe_ingredients(inventory_item_id, quantity, unit, size_label, is_optional)')
         .in('recipe_type', ['food', 'dessert', 'prep_batch'])
         .order('name'),
       supabase.from('inventory_items').select('id, name, unit, package_size, package_size_unit, current_quantity, stock_group, suppliers(name)').eq('is_active', true).order('name'),
@@ -346,39 +347,46 @@ export default function EventPrep({
       const sc = (n: number) => (tp ? (n * panByKey(tp.key)!.area) / panByKey(r.pan_size)!.area : n)
       const shelf = r.shelf_life_days ?? 2
       const ahead = Number(r.make_ahead_days) || 0
-      // baked on bake day if it still keeps on the last event day; otherwise split by day
+      // everything is baked before the event – nothing is baked once it starts.
+      // Flag anything that won't still be good on the last day.
       const keepsAll = (Date.parse(end) - Date.parse(bake)) / 86400000 < shelf
-      const bakes: { d: string; n: number; forDay: string | null }[] = []
-      if (keepsAll || days.length === 1) bakes.push({ d: bake, n: whole, forDay: null })
-      else {
-        const per = Math.ceil(whole / days.length)
-        let left = whole
-        days.forEach((day, k) => {
-          if (left <= 0) return
-          const n = Math.min(per, left)
-          left -= n
-          bakes.push({ d: k === 0 ? bake : addDays(day, -1), n, forDay: day })
-        })
-      }
+      const bakes: { d: string; n: number }[] = [{ d: bake, n: whole }]
       for (const x of bakes) {
-        const forTxt = x.forDay ? ` (for ${nice(x.forDay)})` : ''
-        if (ahead > 0)
-          rows.push({ task_date: notBefore(addDays(x.d, -ahead)), title: `Mix ${r.name}${trayWord(rid, x.n)}${forTxt} – dough/batter, keep in the fridge`, recipe_id: rid, batches: bt(x.n), who: null, scale: sc(x.n), tray: tp?.key ?? null })
-        rows.push({ task_date: notBefore(x.d), title: `${ahead > 0 ? 'Bake' : 'Make & bake'} ${r.name}${trayWord(rid, x.n)}${forTxt}`, recipe_id: rid, batches: bt(x.n), who: null, scale: sc(x.n), tray: tp?.key ?? null })
+        const forTxt = keepsAll ? '' : ` ⚠ keeps ${shelf} day${shelf === 1 ? '' : 's'} – check it lasts to ${nice(end)}`
+        // what can be done ahead depends on what makes it rise:
+        // full = whole dough in the fridge (baking powder only); dry_fat = dry mix + fat, no liquid (yeast stays asleep);
+        // dry = weigh the dry mix only (batters best mixed fresh)
+        const kind = ahead > 0 ? r.make_ahead_type || 'full' : null
+        const aheadTitle =
+          kind === 'dry_fat'
+            ? `Rub the fat into the dry mix for ${r.name}${trayWord(rid, x.n)} – NO liquid yet, cover`
+            : kind === 'dry'
+              ? `Weigh the dry mix for ${r.name}${trayWord(rid, x.n)} – cover`
+              : `Mix ${r.name} dough${trayWord(rid, x.n)} – keep in the fridge`
+        const bakeTitle =
+          kind === 'dry_fat' || kind === 'dry'
+            ? `Add the liquid, mix & bake ${r.name}${trayWord(rid, x.n)}`
+            : kind === 'full'
+              ? `Bake ${r.name}${trayWord(rid, x.n)}`
+              : `Make & bake ${r.name}${trayWord(rid, x.n)}`
+        if (kind)
+          rows.push({ task_date: notBefore(addDays(x.d, -ahead)), title: aheadTitle + forTxt, recipe_id: rid, batches: bt(x.n), who: null, scale: sc(x.n), tray: tp?.key ?? null })
+        rows.push({ task_date: notBefore(x.d), title: bakeTitle + forTxt, recipe_id: rid, batches: bt(x.n), who: null, scale: sc(x.n), tray: tp?.key ?? null })
       }
     }
 
-    // 4) boxes: day 1 boxes on bake day after it cools; later days the evening before
+    // 4) everything boxed & packed before the event starts (once cooled, on bake day / that night)
     const boxed = items.filter((i) => parts.some((p) => p.item_id === i.id))
-    days.forEach((d, k) => {
-      for (const it of boxed) {
-        const n = Math.ceil((Number(it.expected_qty || 0) * factor) / days.length)
-        const hasTray = parts.some((p) => p.item_id === it.id && p.recipe_id && panByKey(recipeById.get(p.recipe_id)?.pan_size))
-        const verb = hasTray ? 'Cut, box & label' : 'Pack & label'
-        rows.push({ task_date: notBefore(k === 0 ? bake : addDays(d, -1)), title: `${verb} ${n} × ${it.name} (for ${nice(d)})`, recipe_id: null, batches: null, who: null })
-      }
-    })
-    rows.push({ task_date: notBefore(addDays(start, -1)), title: 'Pack the car with the packing list', recipe_id: null, batches: null, who: null })
+    const packDay = notBefore(bake < start ? bake : addDays(start, -1))
+    const forAll = days.length > 1 ? ` – all ${days.length} days` : ''
+    for (const it of boxed) {
+      const n = Math.ceil(Number(it.expected_qty || 0) * factor)
+      const hasTray = parts.some((p) => p.item_id === it.id && p.recipe_id && panByKey(recipeById.get(p.recipe_id)?.pan_size))
+      const verb = hasTray ? 'Cool, cut, box & label' : 'Pack & label'
+      rows.push({ task_date: packDay, title: `${verb} ${n} × ${it.name}${forAll}`, recipe_id: null, batches: null, who: null })
+    }
+    rows.push({ task_date: packDay, title: 'Pack the car with the packing list – everything ready to leave first thing', recipe_id: null, batches: null, who: null })
+    rows.push({ task_date: start, title: 'Load & transport to the event (morning)', recipe_id: null, batches: null, who: null })
 
     if (tasks.length) await supabase.from('booth_event_tasks').delete().eq('event_id', ev.id)
     const { error } = await supabase.from('booth_event_tasks').insert(rows.map((r) => ({ ...r, event_id: ev.id })))
