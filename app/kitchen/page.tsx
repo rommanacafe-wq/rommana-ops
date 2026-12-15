@@ -6,7 +6,7 @@ import StaffNav from '@/components/StaffNav'
 import { useStaff } from '@/lib/useStaff'
 import { fmtQty } from '@/lib/ops'
 import { amountInItemUnits } from '@/lib/units'
-import { PANS, panByKey, niceNumber } from '@/lib/pans'
+import { PANS, PIECE_SIZES, panByKey, niceNumber, piecesPerPan, cutPlan } from '@/lib/pans'
 
 type Recipe = {
   id: string
@@ -65,6 +65,7 @@ export default function KitchenPage() {
   // How to scale: by batches, by how many pieces you want, or by tray size
   const [mode, setMode] = useState<'batch' | 'pieces' | 'tray'>('batch')
   const [piecesDraft, setPiecesDraft] = useState('')
+  const [pieceSize, setPieceSize] = useState('') // '' = recipe pieces, else inches (e.g. '2' = 2×2)
   const [trayKey, setTrayKey] = useState('')
   const [openSubs, setOpenSubs] = useState<Record<string, boolean>>({})
 
@@ -102,6 +103,7 @@ export default function KitchenPage() {
     setMult(1)
     setMode('batch')
     setPiecesDraft('')
+    setPieceSize('')
     setTrayKey('')
     setOpenSubs({})
   }
@@ -110,11 +112,14 @@ export default function KitchenPage() {
   const madeBy = (itemId: string | null) => (itemId ? recipes.find((x) => x.output_inventory_item_id === itemId) ?? null : null)
 
   const basePan = panByKey(selected?.pan_size)
+  // pieces one batch gives: the recipe's own count, or a set square size cut from its tray
+  const sizedPerBatch = basePan && Number(pieceSize) > 0 ? piecesPerPan(basePan, Number(pieceSize)) : 0
+  const perBatch = sizedPerBatch || (selected?.yield_quantity ?? 1)
   const factor = !selected
     ? 1
     : mode === 'pieces'
       ? Number(piecesDraft) > 0
-        ? Number(piecesDraft) / selected.yield_quantity
+        ? Number(piecesDraft) / perBatch
         : 1
       : mode === 'tray'
         ? basePan && panByKey(trayKey)
@@ -222,6 +227,27 @@ export default function KitchenPage() {
                   ))}
                 </div>
               )}
+              {mode === 'pieces' && basePan && (
+                <div className="mb-2">
+                  <div className="flex flex-wrap gap-1 text-sm font-semibold">
+                    {PIECE_SIZES.map((ps) => (
+                      <button
+                        key={ps.key}
+                        onClick={() => setPieceSize(ps.key)}
+                        className={`rounded-full px-3 py-1 ${pieceSize === ps.key ? 'bg-[#620b0b] text-white' : 'bg-white'}`}
+                      >
+                        {ps.key ? ps.label : `Recipe pieces (${fmtQty(selected.yield_quantity)})`}
+                      </button>
+                    ))}
+                  </div>
+                  {sizedPerBatch > 0 && (
+                    <p className="mt-1 text-sm text-[#6b5a52]">
+                      A {basePan.label.toLowerCase()} cuts {sizedPerBatch} pieces at {pieceSize}×{pieceSize} in
+                      {cutPlan(basePan, Number(pieceSize)) ? ` (${cutPlan(basePan, Number(pieceSize))})` : ''}.
+                    </p>
+                  )}
+                </div>
+              )}
               {mode === 'pieces' && (
                 <label className="flex flex-wrap items-center gap-2 text-lg">
                   I want to make
@@ -230,12 +256,15 @@ export default function KitchenPage() {
                     inputMode="decimal"
                     value={piecesDraft}
                     onChange={(e) => setPiecesDraft(e.target.value)}
-                    placeholder={fmtQty(selected.yield_quantity)}
+                    placeholder={fmtQty(perBatch)}
                     className="w-28 rounded-xl border border-[#d9cbbd] bg-white px-3 py-2 text-right font-semibold"
                   />
                   {selected.yield_unit}
                   {Number(piecesDraft) > 0 && (
-                    <span className="text-sm text-[#6b5a52]">= {niceNumber(factor)} batch{factor === 1 ? '' : 'es'}</span>
+                    <span className="text-sm text-[#6b5a52]">
+                      = {niceNumber(factor)} batch{factor === 1 ? '' : 'es'}
+                      {sizedPerBatch > 0 ? ` · bake ${Math.ceil(factor - 1e-9)} ${basePan!.label.toLowerCase().replace(/ \(.*\)/, '')}${Math.ceil(factor - 1e-9) === 1 ? '' : 's'}` : ''}
+                    </span>
                   )}
                 </label>
               )}

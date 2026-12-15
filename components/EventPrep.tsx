@@ -5,10 +5,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { amountInItemUnits } from '@/lib/units'
-import { niceNumber } from '@/lib/pans'
+import { niceNumber, panByKey, piecesPerPan, PIECE_SIZES, madeBatches } from '@/lib/pans'
 import { type BoothEvent, type EventItem, money } from '@/lib/events'
 
-type Part = { id: string; item_id: string; recipe_id: string | null; inventory_item_id: string | null; qty_per: number }
+type Part = { id: string; item_id: string; recipe_id: string | null; inventory_item_id: string | null; qty_per: number; piece_size: number | null; by_tray: string | null }
 type Task = { id: string; task_date: string | null; title: string; recipe_id: string | null; batches: number | null; who: string | null; done: boolean }
 type Ing = { inventory_item_id: string; quantity: number; unit: string; size_label: string | null; is_optional: boolean }
 type Recipe = {
@@ -20,6 +20,7 @@ type Recipe = {
   shelf_life_days: number | null
   output_inventory_item_id: string | null
   is_active: boolean
+  pan_size: string | null
   recipe_ingredients: Ing[]
 }
 type Item = {
@@ -76,14 +77,14 @@ export default function EventPrep({
       supabase.from('booth_event_tasks').select('*').eq('event_id', ev.id).order('task_date', { nullsFirst: false }).order('created_at'),
       supabase
         .from('recipes')
-        .select('id, name, recipe_type, yield_quantity, yield_unit, shelf_life_days, output_inventory_item_id, is_active, recipe_ingredients(inventory_item_id, quantity, unit, size_label, is_optional)')
+        .select('id, name, recipe_type, yield_quantity, yield_unit, shelf_life_days, output_inventory_item_id, is_active, pan_size, recipe_ingredients(inventory_item_id, quantity, unit, size_label, is_optional)')
         .in('recipe_type', ['food', 'dessert', 'prep_batch'])
         .order('name'),
       supabase.from('inventory_items').select('id, name, unit, package_size, package_size_unit, current_quantity, stock_group, suppliers(name)').eq('is_active', true).order('name'),
       supabase.rpc('item_unit_costs'),
       supabase.rpc('menu_cost_report'),
     ])
-    setParts(((p as Part[]) ?? []).map((x) => ({ ...x, qty_per: Number(x.qty_per) })))
+    setParts(((p as Part[]) ?? []).map((x) => ({ ...x, qty_per: Number(x.qty_per), piece_size: x.piece_size == null ? null : Number(x.piece_size) })))
     setTasks((t as Task[]) ?? [])
     setRecipes(
       ((r as Recipe[]) ?? [])
@@ -111,6 +112,23 @@ export default function EventPrep({
   const prepByOutput = useMemo(() => new Map(recipes.filter((r) => r.output_inventory_item_id).map((r) => [r.output_inventory_item_id!, r])), [recipes])
   const factor = 1 + (Number(extra) || 0) / 100
 
+  // A part can be a recipe cut to a set size (e.g. 2×2 in): turn its count into the recipe's own units.
+  const unitsPer = useCallback(
+    (p: Part) => {
+      if (!p.recipe_id || (!p.piece_size && !p.by_tray)) return 1
+      const r = recipeById.get(p.recipe_id)
+      // by the tray: 1 half tray of a quarter-tray recipe = 2 batches, however it's cut
+      if (p.by_tray) {
+        const from = panByKey(r?.pan_size)
+        const to = panByKey(p.by_tray)
+        return r && from && to ? (r.yield_quantity * to.area) / from.area : 1
+      }
+      const n = piecesPerPan(panByKey(r?.pan_size), p.piece_size!)
+      return r && n > 0 ? r.yield_quantity / n : 1
+    },
+    [recipeById],
+  )
+
   // ---------------- the maths ----------------
   const plan = useMemo(() => {
     const needUnits: Record<string, number> = {} // recipe id -> yield units needed
@@ -126,7 +144,7 @@ export default function EventPrep({
       const ps = parts.filter((p) => p.item_id === it.id)
       if (ps.length) {
         for (const p of ps) {
-          if (p.recipe_id) needUnits[p.recipe_id] = (needUnits[p.recipe_id] ?? 0) + qty * p.qty_per
+          if (p.recipe_id) needUnits[p.recipe_id] = (needUnits[p.recipe_id] ?? 0) + qty * p.qty_per * unitsPer(p)
           else if (p.inventory_item_id) addStock(p.inventory_item_id, qty * p.qty_per)
         }
       } else if (it.recipe_id && recipeById.has(it.recipe_id)) {
@@ -151,21 +169,31 @@ export default function EventPrep({
           if (ing.is_optional || ing.size_label) continue
           const item = stockById.get(ing.inventory_item_id)
           if (!item) continue
+          // a made item used by the tray / batch (e.g. 1 half tray of basboosa) → batches of its recipe
+          const maker = recipes.find((x) => x.output_inventory_item_id === item.id)
+          const mb = maker ? madeBatches(ing.quantity * whole, ing.unit, maker) : null
+          if (maker && mb != null) {
+            needUnits[maker.id] = (needUnits[maker.id] ?? 0) + mb * maker.yield_quantity
+            continue
+          }
           const amt = amountInItemUnits(item, ing.quantity * whole, ing.unit)
           if (amt != null) addStock(item.id, amt)
         }
       }
     }
     return { needUnits, needStock, batches }
-  }, [items, parts, factor, recipeById, stockById, prepByOutput])
+  }, [items, parts, factor, recipes, recipeById, stockById, prepByOutput, unitsPer])
 
+  const partCost = (p: Part) =>
+    p.qty_per * (p.recipe_id ? (recipeCost[p.recipe_id] ?? 0) * unitsPer(p) : itemCost[p.inventory_item_id!] ?? 0)
   // cost of 1 of an event item from its parts
   const partsCost = useCallback(
     (itemId: string) =>
       parts
         .filter((p) => p.item_id === itemId)
-        .reduce((s, p) => s + p.qty_per * (p.recipe_id ? recipeCost[p.recipe_id] ?? 0 : itemCost[p.inventory_item_id!] ?? 0), 0),
-    [parts, recipeCost, itemCost],
+        .reduce((s, p) => s + partCost(p), 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [parts, recipeCost, itemCost, unitsPer],
   )
 
   // keep the event's cost per item in step with what's in it
@@ -185,8 +213,7 @@ export default function EventPrep({
   }, [parts, recipeCost, itemCost])
 
   // ---------------- actions ----------------
-  async function addPart(itemId: string) {
-    const v = adding[itemId]
+  async function addPart(itemId: string, v: string) {
     if (!v) return
     const [kind, id] = v.split(':')
     const { error } = await supabase
@@ -200,6 +227,13 @@ export default function EventPrep({
     if (!(qty > 0)) return
     setParts((ps) => ps.map((x) => (x.id === p.id ? { ...x, qty_per: qty } : x)))
     await supabase.from('booth_event_item_parts').update({ qty_per: qty }).eq('id', p.id)
+  }
+  // '' = recipe pieces, 'p:2' = 2×2 in pieces, 't:half' = by the half tray
+  async function updatePieceSize(p: Part, v: string) {
+    const piece_size = v.startsWith('p:') ? Number(v.slice(2)) : null
+    const by_tray = v.startsWith('t:') ? v.slice(2) : null
+    setParts((ps) => ps.map((x) => (x.id === p.id ? { ...x, piece_size, by_tray } : x)))
+    await supabase.from('booth_event_item_parts').update({ piece_size, by_tray }).eq('id', p.id)
   }
   async function deletePart(p: Part) {
     await supabase.from('booth_event_item_parts').delete().eq('id', p.id)
@@ -282,8 +316,18 @@ export default function EventPrep({
   const pickable = recipes.filter((r) => r.recipe_type !== 'prep_batch' || r.yield_unit === 'piece')
   const packaging = stock.filter((s) => /takeout|wrapping|cups|counter/i.test(s.stock_group ?? ''))
   const otherStock = stock.filter((s) => !packaging.includes(s))
+  const allOptions = [
+    ...pickable.map((r) => ({ value: `r:${r.id}`, name: r.name, group: 'Recipe' })),
+    ...packaging.map((x) => ({ value: `s:${x.id}`, name: x.name, group: 'Packaging' })),
+    ...otherStock.map((x) => ({ value: `s:${x.id}`, name: x.name, group: 'Stock' })),
+  ]
+  const searchOptions = (q: string) => {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean)
+    return allOptions.filter((o) => words.every((w) => o.name.toLowerCase().includes(w))).slice(0, 12)
+  }
   const label = (p: Part) => (p.recipe_id ? recipeById.get(p.recipe_id)?.name : stockById.get(p.inventory_item_id!)?.name) ?? '—'
   const unitOf = (p: Part) => (p.recipe_id ? recipeById.get(p.recipe_id)?.yield_unit : stockById.get(p.inventory_item_id!)?.unit) ?? ''
+  const panOf = (p: Part) => (p.recipe_id ? panByKey(recipeById.get(p.recipe_id)?.pan_size) : null)
 
   const batchRows = Object.entries(plan.batches)
     .map(([rid, b]) => ({ r: recipeById.get(rid)!, b, units: plan.needUnits[rid] ?? 0 }))
@@ -315,7 +359,7 @@ export default function EventPrep({
       <section className={card}>
         <h2 className="text-lg font-semibold">1. What’s in each item</h2>
         <p className="mb-3 text-sm text-[#6b5a52]">
-          Build each box from your recipes (counted in their pieces) and packaging. Its cost updates the event numbers.
+          Build each box from your recipes (by the piece, a set size like 2×2, or by the tray) and packaging. Its cost updates the event numbers.
         </p>
         {items.length === 0 && <p className="text-sm">Add what you’re selling on the Plan tab first.</p>}
         <div className="space-y-4">
@@ -336,52 +380,70 @@ export default function EventPrep({
                   )}
                 </div>
                 {ps.length === 0 && it.recipe_id && (
-                  <p className="mb-2 text-xs text-[#6b5a52]">Sold as is – counted as {it.expected_qty} of this recipe. Add parts only if it’s a box or bundle.</p>
+                  <p className="mb-2 text-xs text-[#6b5a52]">Sold as is – counted as {it.expected_qty} of this recipe’s own pieces. To sell it cut to a set size (like 2×2 in), add the recipe below and pick the size.</p>
                 )}
                 {ps.map((p) => (
-                  <div key={p.id} className="mb-1 flex flex-wrap items-center gap-2 text-sm">
-                    <input className={`${input} w-20 text-right`} inputMode="decimal" defaultValue={p.qty_per} onBlur={(e) => updatePart(p, Number(e.target.value))} />
-                    <span className="w-16 text-[#6b5a52]">{unitOf(p)}</span>
-                    <span className="flex-1">
-                      {label(p)}
-                      {p.recipe_id ? '' : ' (stock)'}
-                    </span>
-                    <span className="w-20 text-right text-[#6b5a52]">
-                      {money(p.qty_per * (p.recipe_id ? recipeCost[p.recipe_id] ?? 0 : itemCost[p.inventory_item_id!] ?? 0))}
-                    </span>
-                    <button onClick={() => deletePart(p)} className="px-2 text-[#6b5a52]">
-                      ✕
-                    </button>
+                  <div key={p.id} className="mb-2 rounded-xl border border-[#eadfd3] p-2 text-sm">
+                    <div className="flex items-start gap-2">
+                      <span className="flex-1 font-medium">
+                        {label(p)}
+                        {p.recipe_id ? '' : <span className="font-normal text-[#6b5a52]"> (stock)</span>}
+                      </span>
+                      <span className="text-[#6b5a52]">{money(partCost(p))}</span>
+                      <button onClick={() => deletePart(p)} className="px-1 text-[#6b5a52]" aria-label="Remove">
+                        ✕
+                      </button>
+                    </div>
+                    <div className="mt-1 flex items-center gap-2">
+                      <input className={`${input} w-20 text-right`} inputMode="decimal" defaultValue={p.qty_per} onBlur={(e) => updatePart(p, Number(e.target.value))} />
+                      {panOf(p) ? (
+                        <select
+                          className={`${input} min-w-0 flex-1 text-sm`}
+                          value={p.by_tray ? `t:${p.by_tray}` : p.piece_size ? `p:${p.piece_size}` : ''}
+                          onChange={(e) => updatePieceSize(p, e.target.value)}
+                          title="Count it by pieces of a set size, or by the tray"
+                        >
+                          <optgroup label="By the tray">
+                            <option value="t:quarter">quarter tray</option>
+                            <option value="t:half">half tray</option>
+                            <option value="t:full">full tray</option>
+                          </optgroup>
+                          <optgroup label="By the piece">
+                            {PIECE_SIZES.map((ps) => (
+                              <option key={ps.key} value={ps.key ? `p:${ps.key}` : ''}>
+                                {ps.key ? `${ps.label} pcs` : `${unitOf(p)} (recipe size)`}
+                              </option>
+                            ))}
+                          </optgroup>
+                        </select>
+                      ) : (
+                        <span className="text-[#6b5a52]">{unitOf(p)}</span>
+                      )}
+                    </div>
                   </div>
                 ))}
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <select className={`${input} min-w-[240px] flex-1 text-sm`} value={adding[it.id] ?? ''} onChange={(e) => setAdding((a) => ({ ...a, [it.id]: e.target.value }))}>
-                    <option value="">Add to this item…</option>
-                    <optgroup label="Recipes (made in house)">
-                      {pickable.map((r) => (
-                        <option key={r.id} value={`r:${r.id}`}>
-                          {r.name} ({r.yield_unit})
-                        </option>
+                <div className="relative mt-2">
+                  <input
+                    className={`${input} w-full text-sm`}
+                    placeholder="🔍 Search a recipe or packaging to add…"
+                    value={adding[it.id] ?? ''}
+                    onChange={(e) => setAdding((a) => ({ ...a, [it.id]: e.target.value }))}
+                  />
+                  {(adding[it.id] ?? '').trim().length > 0 && (
+                    <div className="mt-1 max-h-72 overflow-y-auto rounded-xl border border-[#d9cbbd] bg-white">
+                      {searchOptions(adding[it.id]).map((o) => (
+                        <button
+                          key={o.value}
+                          onClick={() => addPart(it.id, o.value)}
+                          className="flex w-full items-center justify-between gap-2 border-b border-[#f1e8de] px-3 py-2 text-left text-sm last:border-0 hover:bg-[#f7f1e8]"
+                        >
+                          <span>{o.name}</span>
+                          <span className="shrink-0 text-xs text-[#6b5a52]">{o.group}</span>
+                        </button>
                       ))}
-                    </optgroup>
-                    <optgroup label="Packaging">
-                      {packaging.map((s) => (
-                        <option key={s.id} value={`s:${s.id}`}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="Other stock">
-                      {otherStock.map((s) => (
-                        <option key={s.id} value={`s:${s.id}`}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
-                  <button onClick={() => addPart(it.id)} disabled={!adding[it.id]} className={btn}>
-                    Add
-                  </button>
+                      {searchOptions(adding[it.id]).length === 0 && <p className="px-3 py-2 text-sm text-[#6b5a52]">Nothing found</p>}
+                    </div>
+                  )}
                 </div>
               </div>
             )
