@@ -54,6 +54,7 @@ export default function EventPlanPage() {
   const [profitPct, setProfitPct] = useState('40') // profit to aim for, for suggested prices
   const [style, setStyle] = useState<'standard' | 'premium'>('standard') // pricing for a normal booth or a premium event
   const [madeIds, setMadeIds] = useState<Set<string>>(new Set()) // event items built from parts (boxes etc.)
+  const [boxIds, setBoxIds] = useState<Set<string>>(new Set()) // items made of 2+ recipes – premium boxes
   const [view, setView] = useState<'plan' | 'prep' | 'recipes'>('plan')
 
   const load = useCallback(async () => {
@@ -73,8 +74,12 @@ export default function EventPlanPage() {
     setItems(((i as EventItem[]) ?? []).map((x) => ({ ...x, price: Number(x.price), expected_qty: Number(x.expected_qty) })))
     const itemIds = ((i as EventItem[]) ?? []).map((x) => x.id)
     if (itemIds.length) {
-      const { data: pr } = await supabase.from('booth_event_item_parts').select('item_id').in('item_id', itemIds)
-      setMadeIds(new Set(((pr as { item_id: string }[]) ?? []).map((x) => x.item_id)))
+      const { data: pr } = await supabase.from('booth_event_item_parts').select('item_id, recipe_id').in('item_id', itemIds)
+      const rows = (pr as { item_id: string; recipe_id: string | null }[]) ?? []
+      setMadeIds(new Set(rows.map((x) => x.item_id)))
+      const recipeCount: Record<string, number> = {}
+      for (const x of rows) if (x.recipe_id) recipeCount[x.item_id] = (recipeCount[x.item_id] ?? 0) + 1
+      setBoxIds(new Set(Object.keys(recipeCount).filter((k) => recipeCount[k] >= 2)))
     }
     const ps = (e as BoothEvent).price_style === 'premium' ? 'premium' : 'standard'
     setStyle(ps)
@@ -115,11 +120,21 @@ export default function EventPlanPage() {
   const unitCost = (i: EventItem) => (i.recipe_id ? costMap.get(optionKey(i))?.unit_cost ?? 0 : Number(i.unit_cost) || 0)
   const n = eventNumbers(items, costs, unitCost, ev.actual_revenue)
 
-  // Suggested price: the item's cost plus its share of the event's fixed costs (booth fee, staff…,
-  // shared in proportion to each item's cost), after the card fee, keeping the profit % you aim for.
-  // Never below a 30% food-cost price. Rounded up to a nice price.
-  const ingredientsTotal = items.reduce((s, i) => s + unitCost(i) * Number(i.expected_qty || 0), 0)
-  const fixedFactor = ingredientsTotal > 0 ? 1 + n.fixed / ingredientsTotal : 1
+  // Suggested price: the item's cost plus its share of the event's fixed costs (booth fee, staff…),
+  // after the card fee, keeping the profit % you aim for. Never below the food-cost floor. Rounded up.
+  // Event costs are split by % per item: equal shares, with premium boxes (2+ desserts) counting double,
+  // unless a % is typed in for the item.
+  const weightOf = (i: EventItem) => (boxIds.has(i.id) ? 2 : 1)
+  const typed = items.filter((i) => i.cost_share != null && Number(i.cost_share) >= 0)
+  const typedTotal = typed.reduce((s, i) => s + Number(i.cost_share), 0)
+  const defaultW = items.filter((i) => !(i.cost_share != null && Number(i.cost_share) >= 0)).reduce((s, i) => s + weightOf(i), 0)
+  const sharePct = (i: EventItem) =>
+    i.cost_share != null && Number(i.cost_share) >= 0 ? Number(i.cost_share) : defaultW > 0 ? (Math.max(0, 100 - typedTotal) * weightOf(i)) / defaultW : 0
+  const shareTotal = items.reduce((s, i) => s + sharePct(i), 0)
+  const fixedEach = (i: EventItem) => {
+    const q = Number(i.expected_qty || 0)
+    return q > 0 ? (n.fixed * sharePct(i)) / 100 / q : 0
+  }
   const nicePrice = (x: number) => (x < 10 ? Math.ceil(x * 2) / 2 : Math.ceil(x))
   // Premium events (e.g. RIS): gift-box pricing – ingredients + packaging about 15% of the price for things
   // you make, 45% for things you resell (coffee bags…), and whole-dollar prices. Standard: 30% food cost.
@@ -129,8 +144,8 @@ export default function EventPlanPage() {
     const made = !!i.recipe_id || madeIds.has(i.id)
     const costShare = style === 'premium' ? (made ? 0.15 : 0.45) : made ? 0.3 : 0.6
     const keep = 1 - CARD_FEE - (Number(profitPct) || 0) / 100
-    const coverAll = keep > 0 ? (c * fixedFactor) / keep : Infinity
-    const breakEven = (c * fixedFactor) / (1 - CARD_FEE)
+    const coverAll = keep > 0 ? (c + fixedEach(i)) / keep : Infinity
+    const breakEven = (c + fixedEach(i)) / (1 - CARD_FEE)
     const raw = Math.max(coverAll, c / costShare)
     return { price: style === 'premium' ? Math.ceil(raw) : nicePrice(raw), breakEven }
   }
@@ -479,12 +494,18 @@ export default function EventPlanPage() {
             <input className={`${input} w-16 text-right`} inputMode="numeric" value={profitPct} onChange={(e) => setProfitPct(e.target.value)} />
             % profit after ingredients, packaging, card fees and this event’s costs ({money(n.fixed, 0)}).
           </label>
+          <p className="mb-3 text-xs text-[#6b5a52]">
+            Event costs ({money(n.fixed, 0)}) are split between the items by <b>Share of event costs</b>: equal shares, with boxes of 2+ desserts counting double.
+            Type a % to change an item’s share; empty = automatic.
+            {Math.abs(shareTotal - 100) > 0.5 && <b className="text-[#620b0b]"> Shares add up to {Math.round(shareTotal)}% – make them 100%.</b>}
+          </p>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[780px] text-sm">
+            <table className="w-full min-w-[900px] text-sm">
               <thead className="text-left text-xs uppercase text-[#6b5a52]">
                 <tr>
                   <th className="py-2">Item</th>
                   <th className="py-2 text-right">Price</th>
+                  <th className="py-2 text-right">Share of event costs</th>
                   <th className="py-2 text-right">Suggested</th>
                   <th className="py-2 text-right">Cost each</th>
                   <th className="py-2 text-right">Expected</th>
@@ -513,6 +534,21 @@ export default function EventPlanPage() {
                           defaultValue={i.price}
                           onBlur={(e) => updateItem(i, { price: Number(e.target.value) || 0 })}
                         />
+                      </td>
+                      <td className="py-2 text-right">
+                        <span className="inline-flex items-center gap-1">
+                          <input
+                            key={`${i.id}-${i.cost_share ?? 'auto'}`}
+                            className={`${input} w-16 text-right`}
+                            inputMode="decimal"
+                            placeholder={String(Math.round(sharePct(i) * 10) / 10)}
+                            defaultValue={i.cost_share ?? ''}
+                            onBlur={(e) => updateItem(i, { cost_share: e.target.value.trim() === '' ? null : Number(e.target.value) })}
+                            title="Leave empty for the automatic split"
+                          />
+                          %
+                        </span>
+                        <span className="block text-[11px] text-[#6b5a52]">{money(fixedEach(i))} each</span>
                       </td>
                       <td className="py-2 text-right">
                         {(() => {

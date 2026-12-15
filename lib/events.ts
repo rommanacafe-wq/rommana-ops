@@ -35,6 +35,7 @@ export type EventItem = {
   unit_cost: number | null
   expected_qty: number
   sold_qty: number | null
+  cost_share?: number | null
 }
 export type EventSupply = { id: string; event_id: string; item: string; qty: string | null; packed: boolean }
 
