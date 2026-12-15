@@ -117,15 +117,17 @@ export default function EventPrep({
 
   // Tray recipes: bake in whole trays. b = batches of the recipe's own pan needed.
   const trayPlan = useCallback(
-    (r: Recipe, b: number) => {
+    (r: Recipe, b: number, sized?: { size: number; pcs: number } | null) => {
       const from = panByKey(r.pan_size)
       if (!from || !['quarter', 'half', 'full'].includes(r.pan_size ?? '') || r.recipe_type === 'prep_batch') return null
       const area = b * from.area // tray area needed
       const auto = area >= 468 - 1e-6 ? 'full' : area >= 234 - 1e-6 ? 'half' : 'quarter'
       const key = trayChoice[r.id] || auto
       const to = panByKey(key)!
-      const n = Math.max(1, Math.ceil(area / to.area - 1e-9))
-      return { key, label: to.label, n, eq: (n * to.area) / from.area, auto: !trayChoice[r.id] }
+      // all of it cut to one size (e.g. 2×2): count by what each tray really cuts – a full tray cuts 117, not 4 × 24
+      const perTray = sized ? piecesPerPan(to, sized.size) : 0
+      const n = Math.max(1, perTray > 0 ? Math.ceil(sized!.pcs / perTray - 1e-9) : Math.ceil(area / to.area - 1e-9))
+      return { key, label: to.label, n, eq: (n * to.area) / from.area, auto: !trayChoice[r.id], perTray, size: sized?.size ?? null }
     },
     [trayChoice],
   )
@@ -150,6 +152,7 @@ export default function EventPrep({
   // ---------------- the maths ----------------
   const plan = useMemo(() => {
     const needUnits: Record<string, number> = {} // recipe id -> yield units needed
+    const sized: Record<string, { size: number; pcs: number } | null> = {} // recipe id -> pieces at one set size
     const needStock: Record<string, number> = {} // stock item id -> amount in its own unit
     const addStock = (id: string, amt: number) => {
       const prep = prepByOutput.get(id)
@@ -162,11 +165,19 @@ export default function EventPrep({
       const ps = parts.filter((p) => p.item_id === it.id)
       if (ps.length) {
         for (const p of ps) {
-          if (p.recipe_id) needUnits[p.recipe_id] = (needUnits[p.recipe_id] ?? 0) + qty * p.qty_per * unitsPer(p)
+          if (p.recipe_id) {
+            needUnits[p.recipe_id] = (needUnits[p.recipe_id] ?? 0) + qty * p.qty_per * unitsPer(p)
+            // pieces of one set size (null = mixed / not sized, so trays go by area)
+            const cur = sized[p.recipe_id]
+            if (p.piece_size && !p.by_tray && cur !== null && (!cur || cur.size === p.piece_size))
+              sized[p.recipe_id] = { size: p.piece_size, pcs: (cur?.pcs ?? 0) + qty * p.qty_per }
+            else sized[p.recipe_id] = null
+          }
           else if (p.inventory_item_id) addStock(p.inventory_item_id, qty * p.qty_per)
         }
       } else if (it.recipe_id && recipeById.has(it.recipe_id)) {
         needUnits[it.recipe_id] = (needUnits[it.recipe_id] ?? 0) + qty
+        sized[it.recipe_id] = null
       }
     }
     // expand recipes into ingredients; prep batches found inside become batches too (a few levels deep)
@@ -183,7 +194,7 @@ export default function EventPrep({
         done.add(rid)
         const b = Math.ceil((units / r.yield_quantity) * 100) / 100
         batches[rid] = b
-        const tp = trayPlan(r, b)
+        const tp = trayPlan(r, b, sized[rid])
         if (tp) trays[rid] = tp
         const whole = tp ? tp.eq : Math.ceil(b - 1e-9)
         for (const ing of r.recipe_ingredients) {
@@ -202,7 +213,8 @@ export default function EventPrep({
         }
       }
     }
-    return { needUnits, needStock, batches, trays }
+    const sizedPcs = Object.fromEntries(Object.entries(sized).map(([k, v]) => [k, v?.pcs ?? 0]))
+    return { needUnits, needStock, batches, trays, sizedPcs }
   }, [items, parts, factor, recipes, recipeById, stockById, prepByOutput, unitsPer, trayPlan])
 
   const partCost = (p: Part) =>
@@ -520,6 +532,7 @@ export default function EventPrep({
                         </select>
                       </div>
                       <p className="mt-1 text-xs text-[#6b5a52]">
+                        {tp.perTray > 0 ? `${Math.ceil(plan.sizedPcs[r.id] ?? 0)} pieces at ${tp.size}×${tp.size} in · each ${tp.label.split(' (')[0].toLowerCase()} cuts ${tp.perTray} · ` : ''}
                         Needed: {niceNumber(Math.round(b * 100) / 100)} × the {base.label.split(' (')[0].toLowerCase()} recipe
                         {tp.key !== r.pan_size ? ` · each ${tp.label.split(' (')[0].toLowerCase()} = ${niceNumber(panByKey(tp.key)!.area / base.area)}× the recipe` : ''}
                         {tp.eq - b > 0.05 ? ` · ${niceNumber(Math.round((tp.eq - b) * 100) / 100)} recipe extra from rounding up` : ''}
