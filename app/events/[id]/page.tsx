@@ -48,7 +48,7 @@ export default function EventPlanPage() {
   const [msg, setMsg] = useState('')
   const [staffDraft, setStaffDraft] = useState({ people: '2', hours: '6' })
   const [newSupply, setNewSupply] = useState('')
-  const [pick, setPick] = useState('')
+  const [query, setQuery] = useState('')
   const [view, setView] = useState<'plan' | 'prep'>('plan')
 
   const load = useCallback(async () => {
@@ -144,10 +144,12 @@ export default function EventPlanPage() {
   }
 
   // ---- menu
-  async function addItem() {
+  async function addItem(pick: string, customName?: string) {
     if (!pick) return
     if (pick === 'custom') {
-      const { error } = await supabase.from('booth_event_items').insert({ event_id: ev!.id, name: 'Custom item', price: 0, unit_cost: 0, expected_qty: 10 })
+      const { error } = await supabase
+        .from('booth_event_items')
+        .insert({ event_id: ev!.id, name: customName?.trim() || 'Custom item', price: 0, unit_cost: 0, expected_qty: 10 })
       if (error) return setMsg(error.message)
     } else {
       const o = costMap.get(pick)
@@ -157,7 +159,7 @@ export default function EventPlanPage() {
         .insert({ event_id: ev!.id, recipe_id: o.recipe_id, size_label: o.size_label, name: o.name, price: o.price ?? 0, expected_qty: 20 })
       if (error) return setMsg(error.message)
     }
-    setPick('')
+    setQuery('')
     load()
   }
   async function updateItem(i: EventItem, patch: Partial<EventItem>) {
@@ -194,7 +196,8 @@ export default function EventPlanPage() {
     router.push('/events')
   }
 
-  const groups = Array.from(new Set(options.map((o) => o.group)))
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const found = words.length ? options.filter((o) => words.every((w) => `${o.name} ${o.group}`.toLowerCase().includes(w))).slice(0, 15) : []
   const visitorsNeeded = ev.expected_visitors && n.breakEvenItems ? Math.round((n.breakEvenItems / ev.expected_visitors) * 100) : null
   const packed = supplies.filter((x) => x.packed).length
   const toPrepare = items.filter((i) => i.expected_qty > 0)
@@ -452,26 +455,32 @@ export default function EventPlanPage() {
               </tbody>
             </table>
           </div>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <select className={`${input} min-w-[260px] flex-1`} value={pick} onChange={(e) => setPick(e.target.value)}>
-              <option value="">Add something to sell…</option>
-              {groups.map((g) => (
-                <optgroup key={g} label={g}>
-                  {options
-                    .filter((o) => o.group === g)
-                    .map((o) => (
-                      <option key={o.key} value={o.key}>
-                        {o.name}
-                        {o.price != null ? ` – ${money(o.price)}` : ''}
-                      </option>
-                    ))}
-                </optgroup>
-              ))}
-              <option value="custom">Something else (type it in)</option>
-            </select>
-            <button onClick={addItem} disabled={!pick} className={btn}>
-              Add
-            </button>
+          <div className="mt-3">
+            <input
+              className={`${input} w-full`}
+              placeholder="🔍 Search something to sell…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query.trim() && (
+              <div className="mt-1 max-h-80 overflow-y-auto rounded-xl border border-[#d9cbbd] bg-white">
+                {found.map((o) => (
+                  <button
+                    key={o.key}
+                    onClick={() => addItem(o.key)}
+                    className="flex w-full items-center justify-between gap-2 border-b border-[#f1e8de] px-3 py-2 text-left text-sm hover:bg-[#f7f1e8]"
+                  >
+                    <span>{o.name}</span>
+                    <span className="shrink-0 text-xs text-[#6b5a52]">
+                      {o.price != null ? money(o.price) : ''} · {o.group}
+                    </span>
+                  </button>
+                ))}
+                <button onClick={() => addItem('custom', query)} className="w-full px-3 py-2 text-left text-sm font-semibold text-[#620b0b] hover:bg-[#f7f1e8]">
+                  + Add “{query.trim()}” as a new item (a box, bundle…)
+                </button>
+              </div>
+            )}
           </div>
           {toPrepare.length > 0 && (
             <div className="mt-4 rounded-2xl bg-[#f7f1e8] p-3 text-sm">
