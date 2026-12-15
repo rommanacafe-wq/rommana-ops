@@ -5,10 +5,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { amountInItemUnits } from '@/lib/units'
-import { niceNumber, panByKey, piecesPerPan, PIECE_SIZES } from '@/lib/pans'
+import { niceNumber, panByKey, piecesPerPan, PIECE_SIZES, madeBatches } from '@/lib/pans'
 import { type BoothEvent, type EventItem, money } from '@/lib/events'
 
-type Part = { id: string; item_id: string; recipe_id: string | null; inventory_item_id: string | null; qty_per: number; piece_size: number | null }
+type Part = { id: string; item_id: string; recipe_id: string | null; inventory_item_id: string | null; qty_per: number; piece_size: number | null; by_tray: string | null }
 type Task = { id: string; task_date: string | null; title: string; recipe_id: string | null; batches: number | null; who: string | null; done: boolean }
 type Ing = { inventory_item_id: string; quantity: number; unit: string; size_label: string | null; is_optional: boolean }
 type Recipe = {
@@ -115,9 +115,15 @@ export default function EventPrep({
   // A part can be a recipe cut to a set size (e.g. 2×2 in): turn its count into the recipe's own units.
   const unitsPer = useCallback(
     (p: Part) => {
-      if (!p.recipe_id || !p.piece_size) return 1
+      if (!p.recipe_id || (!p.piece_size && !p.by_tray)) return 1
       const r = recipeById.get(p.recipe_id)
-      const n = piecesPerPan(panByKey(r?.pan_size), p.piece_size)
+      // by the tray: 1 half tray of a quarter-tray recipe = 2 batches, however it's cut
+      if (p.by_tray) {
+        const from = panByKey(r?.pan_size)
+        const to = panByKey(p.by_tray)
+        return r && from && to ? (r.yield_quantity * to.area) / from.area : 1
+      }
+      const n = piecesPerPan(panByKey(r?.pan_size), p.piece_size!)
       return r && n > 0 ? r.yield_quantity / n : 1
     },
     [recipeById],
@@ -163,13 +169,20 @@ export default function EventPrep({
           if (ing.is_optional || ing.size_label) continue
           const item = stockById.get(ing.inventory_item_id)
           if (!item) continue
+          // a made item used by the tray / batch (e.g. 1 half tray of basboosa) → batches of its recipe
+          const maker = recipes.find((x) => x.output_inventory_item_id === item.id)
+          const mb = maker ? madeBatches(ing.quantity * whole, ing.unit, maker) : null
+          if (maker && mb != null) {
+            needUnits[maker.id] = (needUnits[maker.id] ?? 0) + mb * maker.yield_quantity
+            continue
+          }
           const amt = amountInItemUnits(item, ing.quantity * whole, ing.unit)
           if (amt != null) addStock(item.id, amt)
         }
       }
     }
     return { needUnits, needStock, batches }
-  }, [items, parts, factor, recipeById, stockById, prepByOutput, unitsPer])
+  }, [items, parts, factor, recipes, recipeById, stockById, prepByOutput, unitsPer])
 
   const partCost = (p: Part) =>
     p.qty_per * (p.recipe_id ? (recipeCost[p.recipe_id] ?? 0) * unitsPer(p) : itemCost[p.inventory_item_id!] ?? 0)
@@ -216,10 +229,12 @@ export default function EventPrep({
     setParts((ps) => ps.map((x) => (x.id === p.id ? { ...x, qty_per: qty } : x)))
     await supabase.from('booth_event_item_parts').update({ qty_per: qty }).eq('id', p.id)
   }
-  async function updatePieceSize(p: Part, size: string) {
-    const v = Number(size) > 0 ? Number(size) : null
-    setParts((ps) => ps.map((x) => (x.id === p.id ? { ...x, piece_size: v } : x)))
-    await supabase.from('booth_event_item_parts').update({ piece_size: v }).eq('id', p.id)
+  // '' = recipe pieces, 'p:2' = 2×2 in pieces, 't:half' = by the half tray
+  async function updatePieceSize(p: Part, v: string) {
+    const piece_size = v.startsWith('p:') ? Number(v.slice(2)) : null
+    const by_tray = v.startsWith('t:') ? v.slice(2) : null
+    setParts((ps) => ps.map((x) => (x.id === p.id ? { ...x, piece_size, by_tray } : x)))
+    await supabase.from('booth_event_item_parts').update({ piece_size, by_tray }).eq('id', p.id)
   }
   async function deletePart(p: Part) {
     await supabase.from('booth_event_item_parts').delete().eq('id', p.id)
@@ -365,15 +380,22 @@ export default function EventPrep({
                     {panOf(p) ? (
                       <select
                         className={`${input} w-36 text-sm`}
-                        value={p.piece_size ? String(p.piece_size) : ''}
+                        value={p.by_tray ? `t:${p.by_tray}` : p.piece_size ? `p:${p.piece_size}` : ''}
                         onChange={(e) => updatePieceSize(p, e.target.value)}
-                        title="Piece size"
+                        title="Count it by pieces of a set size, or by the tray"
                       >
-                        {PIECE_SIZES.map((ps) => (
-                          <option key={ps.key} value={ps.key}>
-                            {ps.key ? `${ps.label} pcs` : `${unitOf(p)} (recipe size)`}
-                          </option>
-                        ))}
+                        <optgroup label="By the tray">
+                          <option value="t:quarter">quarter tray</option>
+                          <option value="t:half">half tray</option>
+                          <option value="t:full">full tray</option>
+                        </optgroup>
+                        <optgroup label="By the piece">
+                          {PIECE_SIZES.map((ps) => (
+                            <option key={ps.key} value={ps.key ? `p:${ps.key}` : ''}>
+                              {ps.key ? `${ps.label} pcs` : `${unitOf(p)} (recipe size)`}
+                            </option>
+                          ))}
+                        </optgroup>
                       </select>
                     ) : (
                       <span className="w-16 text-[#6b5a52]">{unitOf(p)}</span>

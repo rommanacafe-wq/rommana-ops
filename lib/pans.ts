@@ -37,6 +37,27 @@ export function cutPlan(pan: Pan | null, size: number) {
   return `${Math.floor(pan.w / size + 1e-9)} × ${Math.floor(pan.h / size + 1e-9)}`
 }
 
+// Units for using a whole made item by tray or batch (cost goes by the tray, not by how it's cut).
+// Keep in sync with _made_batches() in the database.
+export const TRAY_UNITS: Record<string, string> = { 'quarter tray': 'quarter', 'half tray': 'half', 'full tray': 'full' }
+export const BATCH_UNITS = ['quarter tray', 'half tray', 'full tray', 'batch', 'cake']
+
+/** How many batches of the recipe that makes an item `qty unit` is, e.g. 1 half tray of a quarter-tray recipe = 2. */
+export function madeBatches(
+  qty: number,
+  unit: string | null | undefined,
+  base: { yield_unit: string; pan_size?: string | null } | null | undefined,
+): number | null {
+  const u = (unit ?? '').trim().toLowerCase()
+  if (!base || !BATCH_UNITS.includes(u) || u === base.yield_unit.trim().toLowerCase()) return null
+  if (u in TRAY_UNITS) {
+    const from = PANS.find((p) => p.key === base.pan_size)
+    const to = PANS.find((p) => p.key === TRAY_UNITS[u])
+    return from && to ? (qty * to.area) / from.area : null
+  }
+  return qty
+}
+
 export const panByKey = (k: string | null | undefined) => PANS.find((p) => p.key === k) ?? null
 
 /** Nice fraction text for kitchen use: 1.5 → "1½", 0.25 → "¼". */

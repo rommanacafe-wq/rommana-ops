@@ -1,6 +1,6 @@
 'use client'
 
-import { PANS } from '@/lib/pans'
+import { PANS, madeBatches } from '@/lib/pans'
 import StaffNav from '@/components/StaffNav'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
@@ -49,6 +49,7 @@ type Recipe = {
   internal_notes: string | null
   status: string | null
   pan_size?: string | null
+  output_inventory_item_id?: string | null
   is_active?: boolean | null
   created_at: string
   recipe_ingredients?: RecipeIngredient[]
@@ -119,6 +120,10 @@ const yieldUnitOptions = [
   'pan',
   'batch',
   'serving',
+  'quarter tray',
+  'half tray',
+  'full tray',
+  'cake',
 ]
 
 export default function RecipesPage() {
@@ -192,6 +197,8 @@ export default function RecipesPage() {
           internal_notes,
           status,
           is_active,
+          pan_size,
+          output_inventory_item_id,
           created_at,
           recipe_ingredients (
             id
@@ -449,10 +456,13 @@ export default function RecipesPage() {
     if (Number.isNaN(qtyUsed)) return null
     const unitCost = unitCosts[inventoryItem.id] ?? Number(inventoryItem.cost_per_unit)
     if (!unitCost || unitCost <= 0) return null
+    // a made item used by the tray / batch: cost = that many batches of the recipe that makes it
+    const maker = recipes.find((r) => r.output_inventory_item_id === inventoryItem.id && r.is_active !== false)
+    const b = maker ? madeBatches(qtyUsed, usageUnit, maker) : null
     const amt = amountInItemUnits(
       { unit: inventoryItem.unit ?? '', package_size: inventoryItem.package_size, package_size_unit: inventoryItem.package_size_unit },
-      qtyUsed,
-      usageUnit || inventoryItem.unit
+      b != null && maker ? b * Number(maker.yield_quantity) : qtyUsed,
+      b != null && maker ? maker.yield_unit : usageUnit || inventoryItem.unit
     )
     return amt === null ? null : amt * unitCost
   }
