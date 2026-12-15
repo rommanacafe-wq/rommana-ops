@@ -5,10 +5,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { amountInItemUnits } from '@/lib/units'
-import { niceNumber } from '@/lib/pans'
+import { niceNumber, panByKey, piecesPerPan, PIECE_SIZES } from '@/lib/pans'
 import { type BoothEvent, type EventItem, money } from '@/lib/events'
 
-type Part = { id: string; item_id: string; recipe_id: string | null; inventory_item_id: string | null; qty_per: number }
+type Part = { id: string; item_id: string; recipe_id: string | null; inventory_item_id: string | null; qty_per: number; piece_size: number | null }
 type Task = { id: string; task_date: string | null; title: string; recipe_id: string | null; batches: number | null; who: string | null; done: boolean }
 type Ing = { inventory_item_id: string; quantity: number; unit: string; size_label: string | null; is_optional: boolean }
 type Recipe = {
@@ -20,6 +20,7 @@ type Recipe = {
   shelf_life_days: number | null
   output_inventory_item_id: string | null
   is_active: boolean
+  pan_size: string | null
   recipe_ingredients: Ing[]
 }
 type Item = {
@@ -76,14 +77,14 @@ export default function EventPrep({
       supabase.from('booth_event_tasks').select('*').eq('event_id', ev.id).order('task_date', { nullsFirst: false }).order('created_at'),
       supabase
         .from('recipes')
-        .select('id, name, recipe_type, yield_quantity, yield_unit, shelf_life_days, output_inventory_item_id, is_active, recipe_ingredients(inventory_item_id, quantity, unit, size_label, is_optional)')
+        .select('id, name, recipe_type, yield_quantity, yield_unit, shelf_life_days, output_inventory_item_id, is_active, pan_size, recipe_ingredients(inventory_item_id, quantity, unit, size_label, is_optional)')
         .in('recipe_type', ['food', 'dessert', 'prep_batch'])
         .order('name'),
       supabase.from('inventory_items').select('id, name, unit, package_size, package_size_unit, current_quantity, stock_group, suppliers(name)').eq('is_active', true).order('name'),
       supabase.rpc('item_unit_costs'),
       supabase.rpc('menu_cost_report'),
     ])
-    setParts(((p as Part[]) ?? []).map((x) => ({ ...x, qty_per: Number(x.qty_per) })))
+    setParts(((p as Part[]) ?? []).map((x) => ({ ...x, qty_per: Number(x.qty_per), piece_size: x.piece_size == null ? null : Number(x.piece_size) })))
     setTasks((t as Task[]) ?? [])
     setRecipes(
       ((r as Recipe[]) ?? [])
@@ -111,6 +112,17 @@ export default function EventPrep({
   const prepByOutput = useMemo(() => new Map(recipes.filter((r) => r.output_inventory_item_id).map((r) => [r.output_inventory_item_id!, r])), [recipes])
   const factor = 1 + (Number(extra) || 0) / 100
 
+  // A part can be a recipe cut to a set size (e.g. 2×2 in): turn its count into the recipe's own units.
+  const unitsPer = useCallback(
+    (p: Part) => {
+      if (!p.recipe_id || !p.piece_size) return 1
+      const r = recipeById.get(p.recipe_id)
+      const n = piecesPerPan(panByKey(r?.pan_size), p.piece_size)
+      return r && n > 0 ? r.yield_quantity / n : 1
+    },
+    [recipeById],
+  )
+
   // ---------------- the maths ----------------
   const plan = useMemo(() => {
     const needUnits: Record<string, number> = {} // recipe id -> yield units needed
@@ -126,7 +138,7 @@ export default function EventPrep({
       const ps = parts.filter((p) => p.item_id === it.id)
       if (ps.length) {
         for (const p of ps) {
-          if (p.recipe_id) needUnits[p.recipe_id] = (needUnits[p.recipe_id] ?? 0) + qty * p.qty_per
+          if (p.recipe_id) needUnits[p.recipe_id] = (needUnits[p.recipe_id] ?? 0) + qty * p.qty_per * unitsPer(p)
           else if (p.inventory_item_id) addStock(p.inventory_item_id, qty * p.qty_per)
         }
       } else if (it.recipe_id && recipeById.has(it.recipe_id)) {
@@ -157,15 +169,18 @@ export default function EventPrep({
       }
     }
     return { needUnits, needStock, batches }
-  }, [items, parts, factor, recipeById, stockById, prepByOutput])
+  }, [items, parts, factor, recipeById, stockById, prepByOutput, unitsPer])
 
+  const partCost = (p: Part) =>
+    p.qty_per * (p.recipe_id ? (recipeCost[p.recipe_id] ?? 0) * unitsPer(p) : itemCost[p.inventory_item_id!] ?? 0)
   // cost of 1 of an event item from its parts
   const partsCost = useCallback(
     (itemId: string) =>
       parts
         .filter((p) => p.item_id === itemId)
-        .reduce((s, p) => s + p.qty_per * (p.recipe_id ? recipeCost[p.recipe_id] ?? 0 : itemCost[p.inventory_item_id!] ?? 0), 0),
-    [parts, recipeCost, itemCost],
+        .reduce((s, p) => s + partCost(p), 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [parts, recipeCost, itemCost, unitsPer],
   )
 
   // keep the event's cost per item in step with what's in it
@@ -200,6 +215,11 @@ export default function EventPrep({
     if (!(qty > 0)) return
     setParts((ps) => ps.map((x) => (x.id === p.id ? { ...x, qty_per: qty } : x)))
     await supabase.from('booth_event_item_parts').update({ qty_per: qty }).eq('id', p.id)
+  }
+  async function updatePieceSize(p: Part, size: string) {
+    const v = Number(size) > 0 ? Number(size) : null
+    setParts((ps) => ps.map((x) => (x.id === p.id ? { ...x, piece_size: v } : x)))
+    await supabase.from('booth_event_item_parts').update({ piece_size: v }).eq('id', p.id)
   }
   async function deletePart(p: Part) {
     await supabase.from('booth_event_item_parts').delete().eq('id', p.id)
@@ -284,6 +304,7 @@ export default function EventPrep({
   const otherStock = stock.filter((s) => !packaging.includes(s))
   const label = (p: Part) => (p.recipe_id ? recipeById.get(p.recipe_id)?.name : stockById.get(p.inventory_item_id!)?.name) ?? '—'
   const unitOf = (p: Part) => (p.recipe_id ? recipeById.get(p.recipe_id)?.yield_unit : stockById.get(p.inventory_item_id!)?.unit) ?? ''
+  const panOf = (p: Part) => (p.recipe_id ? panByKey(recipeById.get(p.recipe_id)?.pan_size) : null)
 
   const batchRows = Object.entries(plan.batches)
     .map(([rid, b]) => ({ r: recipeById.get(rid)!, b, units: plan.needUnits[rid] ?? 0 }))
@@ -336,18 +357,33 @@ export default function EventPrep({
                   )}
                 </div>
                 {ps.length === 0 && it.recipe_id && (
-                  <p className="mb-2 text-xs text-[#6b5a52]">Sold as is – counted as {it.expected_qty} of this recipe. Add parts only if it’s a box or bundle.</p>
+                  <p className="mb-2 text-xs text-[#6b5a52]">Sold as is – counted as {it.expected_qty} of this recipe’s own pieces. To sell it cut to a set size (like 2×2 in), add the recipe below and pick the size.</p>
                 )}
                 {ps.map((p) => (
                   <div key={p.id} className="mb-1 flex flex-wrap items-center gap-2 text-sm">
                     <input className={`${input} w-20 text-right`} inputMode="decimal" defaultValue={p.qty_per} onBlur={(e) => updatePart(p, Number(e.target.value))} />
-                    <span className="w-16 text-[#6b5a52]">{unitOf(p)}</span>
+                    {panOf(p) ? (
+                      <select
+                        className={`${input} w-36 text-sm`}
+                        value={p.piece_size ? String(p.piece_size) : ''}
+                        onChange={(e) => updatePieceSize(p, e.target.value)}
+                        title="Piece size"
+                      >
+                        {PIECE_SIZES.map((ps) => (
+                          <option key={ps.key} value={ps.key}>
+                            {ps.key ? `${ps.label} pcs` : `${unitOf(p)} (recipe size)`}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="w-16 text-[#6b5a52]">{unitOf(p)}</span>
+                    )}
                     <span className="flex-1">
                       {label(p)}
                       {p.recipe_id ? '' : ' (stock)'}
                     </span>
                     <span className="w-20 text-right text-[#6b5a52]">
-                      {money(p.qty_per * (p.recipe_id ? recipeCost[p.recipe_id] ?? 0 : itemCost[p.inventory_item_id!] ?? 0))}
+                      {money(partCost(p))}
                     </span>
                     <button onClick={() => deletePart(p)} className="px-2 text-[#6b5a52]">
                       ✕

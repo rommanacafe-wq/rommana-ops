@@ -110,3 +110,10 @@ Applied migrations (see Supabase → Database → Migrations):
 
 ## Event prep & schedule (2026-12-14)
 - `booth_event_item_parts` (what goes into one event item: recipe pieces or stock items such as packaging), `booth_event_tasks` (prep/baking schedule), `booth_events.extra_pct` (extra to make, default 10%).
+
+## Piece sizes for catering & events (2×2 in etc.)
+- `lib/pans.ts`: tray dimensions, `PIECE_SIZES` (1½, 2, 2½, 3 in), `piecesPerPan()` and `cutPlan()` – a quarter tray (9×13) cuts 24 at 2×2 (4 × 6), a half tray 54, a full tray 117.
+- Kitchen scaler, "How many pieces": pick a piece size for tray recipes; batches/trays are worked out from what one tray cuts at that size.
+- Events → Prep & schedule: each recipe part can be set to a piece size; batches, shopping list and cost per box follow it.
+- DB: `booth_event_item_parts.piece_size numeric` (inches, null = recipe's own pieces).
+- New recipes: Qizha Tray, Black Sesame Paste (house), Date Makrouta Tray, Jam Mabrousheh Tray, Strawberry Jam (house), Dahdah Tray; stock: Semolina #3 (20 kg $36.69) split from Fine Semolina #401.
