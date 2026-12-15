@@ -107,3 +107,6 @@ Applied migrations (see Supabase → Database → Migrations):
 - Tables (managers only): `booth_events`, `booth_event_costs`, `booth_event_items` (menu item + size or custom, price, expected qty), `booth_event_supplies` (packing list). Named booth_* because an old, unused `events` table (coffee-cart bookings) already exists.
 - RPC `booth_event_square_sales(event)`: Square sales on the event dates at locations other than the café (e.g. "Festivals").
 - Pages: /events (upcoming & past), /events/[id] (costs, menu, break-even, packing list, results).
+
+## Event prep & schedule (2026-12-14)
+- `booth_event_item_parts` (what goes into one event item: recipe pieces or stock items such as packaging), `booth_event_tasks` (prep/baking schedule), `booth_events.extra_pct` (extra to make, default 10%).
