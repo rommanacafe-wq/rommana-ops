@@ -133,3 +133,8 @@ Applied migrations (see Supabase → Database → Migrations):
 - `booth_events.bake_date` (defaults to the day before the event; RIS = Thu Dec 24) and `recipes.make_ahead_days` (dough/batter can be mixed N days ahead, set in Edit recipes).
 - ✨ Suggest a schedule: pastes/jams/syrups/fillings up to 3 days before baking (within their shelf life); shopping 2 days before the first prep; doughs with make-ahead mixed the day(s) before; everything baked on bake day (split by day only if it won't keep to the last day); day-1 boxes cut & assembled on bake day, later days the evening before. Replaces the old suggested tasks.
 - Shelf lives set: Basboosa 4, Yansoonia 5, simple syrups 14; cookie batches shelf 4, balls shaped 2 days ahead.
+
+## Events: 📖 Recipes to follow
+- New tab next to Prep & schedule: the schedule day by day, each task with its recipe scaled to what it makes (e.g. 9 full trays = 36 × the quarter-tray recipe, with amounts per tray), tick ingredients (saved on the device) and tick tasks done (shared).
+- `booth_event_tasks.scale` / `tray` saved by ✨ Suggest.
+- Suggest: menu items only taken from a batch (Biscoff Cookie = 1 from the batch) no longer get their own bake task; packing tasks say "Pack & label" unless a tray dessert needs cutting.

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createClient } from '@/utils/supabase/client'
 import StaffNav from '@/components/StaffNav'
 import { useStaff } from '@/lib/useStaff'
+import EventRecipes from '@/components/EventRecipes'
 import EventPrep from '@/components/EventPrep'
 import {
   type BoothEvent,
@@ -53,7 +54,7 @@ export default function EventPlanPage() {
   const [profitPct, setProfitPct] = useState('40') // profit to aim for, for suggested prices
   const [style, setStyle] = useState<'standard' | 'premium'>('standard') // pricing for a normal booth or a premium event
   const [madeIds, setMadeIds] = useState<Set<string>>(new Set()) // event items built from parts (boxes etc.)
-  const [view, setView] = useState<'plan' | 'prep'>('plan')
+  const [view, setView] = useState<'plan' | 'prep' | 'recipes'>('plan')
 
   const load = useCallback(async () => {
     const [{ data: e }, { data: c }, { data: i }, { data: s }, opts, { data: st }, { data: sq }] = await Promise.all([
@@ -265,11 +266,12 @@ export default function EventPlanPage() {
         </div>
         {msg && <p className="mb-4 rounded-xl bg-white p-3 text-sm font-semibold text-[#620b0b] shadow-sm">{msg}</p>}
 
-        <div className="mb-4 flex gap-2">
+        <div className="mb-4 flex flex-wrap gap-2">
           {(
             [
               ['plan', '📋 Plan & numbers'],
               ['prep', '🧁 Prep & schedule'],
+              ['recipes', '📖 Recipes to follow'],
             ] as const
           ).map(([k, label]) => (
             <button
@@ -283,6 +285,7 @@ export default function EventPlanPage() {
         </div>
 
         {view === 'prep' && <EventPrep supabase={supabase} ev={ev} items={items} onCostsChanged={load} />}
+        {view === 'recipes' && <EventRecipes supabase={supabase} ev={ev} />}
 
         {view === 'plan' && (
         <>
