@@ -10,7 +10,7 @@ import { niceNumber, panByKey, piecesPerPan, PIECE_SIZES, madeBatches } from '@/
 import { type BoothEvent, type EventItem, money } from '@/lib/events'
 
 type Part = { id: string; item_id: string; recipe_id: string | null; inventory_item_id: string | null; qty_per: number; piece_size: number | null; by_tray: string | null }
-type Task = { id: string; task_date: string | null; title: string; recipe_id: string | null; batches: number | null; who: string | null; done: boolean; scale?: number | null; tray?: string | null }
+type Task = { id: string; task_date: string | null; title: string; recipe_id: string | null; batches: number | null; who: string | null; done: boolean; scale?: number | null; tray?: string | null; start_time?: string | null; est_minutes?: number | null }
 type Ing = { inventory_item_id: string; quantity: number; unit: string; size_label: string | null; is_optional: boolean }
 type Recipe = {
   id: string
@@ -25,6 +25,7 @@ type Recipe = {
   make_ahead_days: number | null
   make_ahead_type: string | null
   recipe_ingredients: Ing[]
+  recipe_steps?: { step_title: string | null; time_minutes: number | null }[]
 }
 type Item = {
   id: string
@@ -50,6 +51,11 @@ const addDays = (iso: string, n: number) => {
 const nice = (iso: string | null) =>
   iso ? new Date(`${iso}T12:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : 'No date'
 const round1 = (n: number) => Math.round(n * 10) / 10
+const hrs = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`)
+const clock12 = (min: number) => {
+  const h = Math.floor(min / 60) % 24
+  return `${h % 12 || 12}:${String(min % 60).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}${min >= 24 * 60 ? ' (next day)' : ''}`
+}
 
 export default function EventPrep({
   supabase,
@@ -79,10 +85,10 @@ export default function EventPrep({
     const ids = items.map((i) => i.id)
     const [{ data: p }, { data: t }, { data: r }, { data: s }, { data: uc }, { data: rc }] = await Promise.all([
       ids.length ? supabase.from('booth_event_item_parts').select('*').in('item_id', ids) : Promise.resolve({ data: [] }),
-      supabase.from('booth_event_tasks').select('*').eq('event_id', ev.id).order('task_date', { nullsFirst: false }).order('created_at'),
+      supabase.from('booth_event_tasks').select('*').eq('event_id', ev.id).order('task_date', { nullsFirst: false }).order('start_time', { nullsFirst: false }).order('created_at'),
       supabase
         .from('recipes')
-        .select('id, name, recipe_type, yield_quantity, yield_unit, shelf_life_days, output_inventory_item_id, is_active, pan_size, make_ahead_days, make_ahead_type, recipe_ingredients(inventory_item_id, quantity, unit, size_label, is_optional)')
+        .select('id, name, recipe_type, yield_quantity, yield_unit, shelf_life_days, output_inventory_item_id, is_active, pan_size, make_ahead_days, make_ahead_type, recipe_steps(step_title, time_minutes), recipe_ingredients(inventory_item_id, quantity, unit, size_label, is_optional)')
         .in('recipe_type', ['food', 'dessert', 'prep_batch'])
         .order('name'),
       supabase.from('inventory_items').select('id, name, unit, package_size, package_size_unit, current_quantity, stock_group, suppliers(name)').eq('is_active', true).order('name'),
@@ -291,6 +297,12 @@ export default function EventPrep({
     setBakeDate(v)
     await supabase.from('booth_events').update({ bake_date: v || null }).eq('id', ev.id)
   }
+  // when the day starts and how many full trays the oven takes at once – for times & durations
+  const [dayStart, setDayStart] = useState<string>((ev.day_start ?? '08:00').slice(0, 5))
+  const [ovenTrays, setOvenTrays] = useState<string>(String(ev.oven_full_trays ?? 2))
+  async function saveTiming(patch: { day_start?: string; oven_full_trays?: number }) {
+    await supabase.from('booth_events').update(patch).eq('id', ev.id)
+  }
 
   async function suggestSchedule() {
     if (!ev.start_date) return setMsg('Set the event date first (Details).')
@@ -388,6 +400,46 @@ export default function EventPrep({
     rows.push({ task_date: packDay, title: 'Pack the car with the packing list – everything ready to leave first thing', recipe_id: null, batches: null, who: null })
     rows.push({ task_date: start, title: 'Load & transport to the event (morning)', recipe_id: null, batches: null, who: null })
 
+    // ---- estimated time for each task, then start times one after another through each day
+    const oven = Math.max(0.5, Number(ovenTrays) || 2)
+    const bakeMin = (r: Recipe) => r.recipe_steps?.find((x) => /bake/i.test(x.step_title ?? '') && x.time_minutes)?.time_minutes ?? 30
+    const stepsMin = (r: Recipe) => (r.recipe_steps ?? []).reduce((m, x) => m + (Number(x.time_minutes) || 0), 0) || 30
+    const fullEq = (r: Recipe, scale: number) => {
+      const p = panByKey(r.pan_size)
+      return p ? (scale * p.area) / 468 : 0
+    }
+    const estimate = (row: Omit<Task, 'id' | 'done'>) => {
+      const t = row.title
+      if (/^Order \/ buy/.test(t)) return 120
+      if (/^Pack the car/.test(t)) return 60
+      if (/^Load & transport/.test(t)) return 90
+      const box = t.match(/^(Cool, cut, box & label|Pack & label) (\d+)/)
+      if (box) return Math.round(Number(box[2]) * (box[1].startsWith('Cool') ? 1 : 0.3)) + 15
+      const r = row.recipe_id ? recipeById.get(row.recipe_id) : null
+      if (!r) return 30
+      const sc = Number(row.scale ?? row.batches ?? 1)
+      const fe = fullEq(r, sc)
+      if (/^Prep /.test(t)) return Math.round(stepsMin(r) * Math.max(1, Math.ceil(sc / 4)) + 15)
+      if (/^(Rub|Weigh|Mix) /.test(t)) return Math.round(15 + 6 * Math.max(1, fe || sc / 4))
+      // bake tasks: mixing/assembling + oven loads (oven is the slow part)
+      const loads = fe > 0 ? Math.ceil(fe / oven - 1e-9) : Math.ceil(sc / Math.max(1, oven * 2) - 1e-9)
+      const mixing = /^Bake /.test(t) ? 10 + 3 * Math.max(1, fe) : 15 + 6 * Math.max(1, fe || sc / 4)
+      return Math.round(mixing + loads * (bakeMin(r) + 5))
+    }
+    const toMin = (hhmm: string) => {
+      const [h, m] = hhmm.split(':').map(Number)
+      return (h || 0) * 60 + (m || 0)
+    }
+    const fmt = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
+    const clock: Record<string, number> = {}
+    for (const row of rows) {
+      row.est_minutes = estimate(row)
+      const d = row.task_date ?? ''
+      const startAt = /^Load & transport/.test(row.title) ? toMin('07:00') : clock[d] ?? toMin(dayStart || '08:00')
+      row.start_time = fmt(startAt)
+      clock[d] = startAt + row.est_minutes
+    }
+
     if (tasks.length) await supabase.from('booth_event_tasks').delete().eq('event_id', ev.id)
     const { error } = await supabase.from('booth_event_tasks').insert(rows.map((r) => ({ ...r, event_id: ev.id })))
     if (error) return setMsg(error.message)
@@ -448,6 +500,7 @@ export default function EventPrep({
     ;(acc[t.task_date ?? ''] ??= []).push(t)
     return acc
   }, {})
+  for (const k of Object.keys(tasksByDate)) tasksByDate[k].sort((a, b) => (a.start_time ?? '99').localeCompare(b.start_time ?? '99'))
   const doneCount = tasks.filter((t) => t.done).length
 
   return (
@@ -658,6 +711,15 @@ export default function EventPrep({
             4. Schedule {tasks.length > 0 && <span className="text-sm font-normal text-[#6b5a52]">({doneCount}/{tasks.length} done)</span>}
           </h2>
           <label className="flex items-center gap-2 text-sm">
+            Day starts
+            <input type="time" className={`${input} py-1 text-sm`} value={dayStart} onChange={(e) => setDayStart(e.target.value)} onBlur={() => saveTiming({ day_start: dayStart })} />
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            Oven takes
+            <input className={`${input} w-14 py-1 text-right text-sm`} inputMode="decimal" value={ovenTrays} onChange={(e) => setOvenTrays(e.target.value)} onBlur={() => saveTiming({ oven_full_trays: Number(ovenTrays) || 2 })} />
+            full trays at once
+          </label>
+          <label className="flex items-center gap-2 text-sm">
             Bake day
             <input type="date" className={`${input} py-1 text-sm`} value={bakeDate} onChange={(e) => saveBakeDate(e.target.value)} />
           </label>
@@ -678,14 +740,49 @@ export default function EventPrep({
           .sort(([a], [b]) => (a || '9999').localeCompare(b || '9999'))
           .map(([d, ts]) => (
             <div key={d || 'none'} className="mb-3">
-              <h3 className="mb-1 font-semibold">{nice(d || null)}</h3>
+              <h3 className="mb-1 font-semibold">
+                {nice(d || null)}
+                {(() => {
+                  const mins = ts.reduce((m, t) => m + (Number(t.est_minutes) || 0), 0)
+                  if (!mins) return null
+                  const last = ts.reduce((mx, t) => {
+                    if (!t.start_time) return mx
+                    const [h, m] = t.start_time.split(':').map(Number)
+                    return Math.max(mx, h * 60 + m + (Number(t.est_minutes) || 0))
+                  }, 0)
+                  return (
+                    <span className={`ml-2 text-xs font-normal ${mins > 12 * 60 ? 'text-[#620b0b]' : 'text-[#6b5a52]'}`}>
+                      ≈ {hrs(mins)} of work{last ? ` · done about ${clock12(last)}` : ''}
+                      {mins > 12 * 60 ? ' – too much for one person, split it or add help' : ''}
+                    </span>
+                  )
+                })()}
+              </h3>
               <ul className="space-y-1">
                 {ts.map((t) => (
                   <li key={t.id} className="flex flex-wrap items-center gap-2 rounded-xl px-2 py-1 hover:bg-[#f7f1e8]">
                     <input type="checkbox" className="h-5 w-5" checked={t.done} onChange={() => updateTask(t, { done: !t.done })} />
+                    <input
+                      type="time"
+                      className={`${input} w-28 py-1 text-sm`}
+                      value={(t.start_time ?? '').slice(0, 5)}
+                      onChange={(e) => updateTask(t, { start_time: e.target.value || null })}
+                      title="Start time"
+                    />
                     <span className={`flex-1 ${t.done ? 'text-[#6b5a52] line-through' : ''}`}>
                       {t.title}
                       {t.batches ? <b> – {t.batches} batch{t.batches === 1 ? '' : 'es'}</b> : null}
+                    </span>
+ <span className="flex items-center gap-1 text-xs text-[#6b5a52]">
+                      ~
+                      <input
+                        className={`${input} w-16 py-1 text-right text-sm`}
+                        inputMode="numeric"
+                        defaultValue={t.est_minutes ?? ''}
+                        onBlur={(e) => updateTask(t, { est_minutes: Number(e.target.value) || null })}
+                        title="Minutes it takes"
+                      />
+                      min{t.est_minutes && t.est_minutes >= 90 ? ` (${hrs(t.est_minutes)})` : ''}
                     </span>
                     <input className={`${input} w-28 py-1 text-sm`} placeholder="who" defaultValue={t.who ?? ''} onBlur={(e) => updateTask(t, { who: e.target.value || null })} />
                     <input type="date" className={`${input} py-1 text-sm`} value={t.task_date ?? ''} onChange={(e) => updateTask(t, { task_date: e.target.value || null })} />

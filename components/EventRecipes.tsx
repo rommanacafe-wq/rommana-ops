@@ -16,6 +16,8 @@ type Task = {
   scale: number | null
   tray: string | null
   done: boolean
+  start_time: string | null
+  est_minutes: number | null
 }
 type Ing = {
   id: string
@@ -47,6 +49,12 @@ function amountText(q: number, unit: string) {
   if ((u === 'g' || u === 'ml') && q >= 20) return `${Math.round(q)} ${unit}`
   return `${niceNumber(q)} ${unit}`
 }
+const timeLabel = (t: string | null) => {
+  if (!t) return ''
+  const [h, m] = t.split(':').map(Number)
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+}
+const dur = (min: number | null) => (!min ? '' : min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`)
 const dayLabel = (iso: string | null) =>
   iso ? new Date(`${iso}T12:00`).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }) : 'No date'
 
@@ -62,9 +70,10 @@ export default function EventRecipes({ supabase, ev }: { supabase: SupabaseClien
   const load = useCallback(async () => {
     const { data: t } = await supabase
       .from('booth_event_tasks')
-      .select('id, task_date, title, recipe_id, batches, scale, tray, done')
+      .select('id, task_date, title, recipe_id, batches, scale, tray, done, start_time, est_minutes')
       .eq('event_id', ev.id)
       .order('task_date', { nullsFirst: false })
+      .order('start_time', { nullsFirst: false })
       .order('created_at')
     const list = ((t as Task[]) ?? []).map((x) => ({ ...x, scale: x.scale == null ? null : Number(x.scale), batches: x.batches == null ? null : Number(x.batches) }))
     setTasks(list)
@@ -169,6 +178,12 @@ export default function EventRecipes({ supabase, ev }: { supabase: SupabaseClien
                   <div className="flex items-start gap-3">
                     <input type="checkbox" checked={t.done} onChange={() => toggleDone(t)} className="mt-1 h-5 w-5 accent-[#620b0b]" aria-label="Done" />
                     <button className="flex-1 text-left" onClick={() => r && setOpen((o) => ({ ...o, [t.id]: !o[t.id] }))}>
+                      {(t.start_time || t.est_minutes) && (
+                        <span className="block text-xs font-semibold text-[#620b0b]">
+                          {timeLabel(t.start_time)}
+                          {t.est_minutes ? ` · about ${dur(t.est_minutes)}` : ''}
+                        </span>
+                      )}
                       <span className={`font-semibold ${t.done ? 'text-[#6b5a52] line-through' : ''}`}>{t.title}</span>
                       {r && (
                         <span className="block text-xs text-[#6b5a52]">
