@@ -128,3 +128,8 @@ Applied migrations (see Supabase → Database → Migrations):
 - "How much to make" shows tray recipes as whole trays (best size picked automatically: full trays once a full tray is needed), with a per-recipe Quarter/Half/Full choice saved on the event (`booth_events.tray_choices jsonb`). Shopping list and suggested schedule use the chosen trays ("Make Basboosa – 11 full trays").
 - Cards instead of a wide table on phones.
 - Search: ignore apostrophes; prep batches can be sold by the bottle (PR #34).
+
+## Events: schedule built around a bake day
+- `booth_events.bake_date` (defaults to the day before the event; RIS = Thu Dec 24) and `recipes.make_ahead_days` (dough/batter can be mixed N days ahead, set in Edit recipes).
+- ✨ Suggest a schedule: pastes/jams/syrups/fillings up to 3 days before baking (within their shelf life); shopping 2 days before the first prep; doughs with make-ahead mixed the day(s) before; everything baked on bake day (split by day only if it won't keep to the last day); day-1 boxes cut & assembled on bake day, later days the evening before. Replaces the old suggested tasks.
+- Shelf lives set: Basboosa 4, Yansoonia 5, simple syrups 14; cookie batches shelf 4, balls shaped 2 days ahead.

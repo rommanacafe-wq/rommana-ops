@@ -22,6 +22,7 @@ type Recipe = {
   output_inventory_item_id: string | null
   is_active: boolean
   pan_size: string | null
+  make_ahead_days: number | null
   recipe_ingredients: Ing[]
 }
 type Item = {
@@ -80,7 +81,7 @@ export default function EventPrep({
       supabase.from('booth_event_tasks').select('*').eq('event_id', ev.id).order('task_date', { nullsFirst: false }).order('created_at'),
       supabase
         .from('recipes')
-        .select('id, name, recipe_type, yield_quantity, yield_unit, shelf_life_days, output_inventory_item_id, is_active, pan_size, recipe_ingredients(inventory_item_id, quantity, unit, size_label, is_optional)')
+        .select('id, name, recipe_type, yield_quantity, yield_unit, shelf_life_days, output_inventory_item_id, is_active, pan_size, make_ahead_days, recipe_ingredients(inventory_item_id, quantity, unit, size_label, is_optional)')
         .in('recipe_type', ['food', 'dessert', 'prep_batch'])
         .order('name'),
       supabase.from('inventory_items').select('id, name, unit, package_size, package_size_unit, current_quantity, stock_group, suppliers(name)').eq('is_active', true).order('name'),
@@ -283,54 +284,94 @@ export default function EventPrep({
     await supabase.from('booth_events').update({ extra_pct: Number(extra) || 0 }).eq('id', ev.id)
   }
 
+  // Bake day: everything is baked the day before the event (or the day set), so it's fresh.
+  const [bakeDate, setBakeDate] = useState<string>(ev.bake_date ?? (ev.start_date ? addDays(ev.start_date, -1) : ''))
+  async function saveBakeDate(v: string) {
+    setBakeDate(v)
+    await supabase.from('booth_events').update({ bake_date: v || null }).eq('id', ev.id)
+  }
+
   async function suggestSchedule() {
     if (!ev.start_date) return setMsg('Set the event date first (Details).')
+    if (tasks.length && !window.confirm('Replace the current schedule with a new suggested one?')) return
     const start = ev.start_date
     const end = ev.end_date && ev.end_date > start ? ev.end_date : start
+    const bake = bakeDate && bakeDate <= start ? bakeDate : addDays(start, -1)
     const days: string[] = []
     for (let d = start; d <= end; d = addDays(d, 1)) days.push(d)
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' })
     const notBefore = (d: string) => (d < today ? today : d)
     const rows: Omit<Task, 'id' | 'done'>[] = []
-
-    rows.push({ task_date: notBefore(addDays(start, -6)), title: 'Order / buy everything on the shopping list', recipe_id: null, batches: null, who: null })
-
-    for (const [rid, b] of Object.entries(plan.batches)) {
-      const r = recipeById.get(rid)
-      if (!r || b <= 0) continue
+    const trayWord = (rid: string, n: number) => {
       const tp = plan.trays[rid]
-      // tray recipes are scheduled in trays ("Make Basboosa – 11 full trays"), others in batches
+      return tp ? ` – ${n} ${tp.label.split(' (')[0].toLowerCase()}${n === 1 ? '' : 's'}` : ''
+    }
+
+    // 1) early prep: pastes, jams, syrups, fillings (prep batches that aren't the baked item itself)
+    const early = Object.entries(plan.batches).filter(([rid, b]) => {
+      const r = recipeById.get(rid)
+      return r && b > 0 && r.recipe_type === 'prep_batch' && r.yield_unit !== 'piece'
+    })
+    let firstPrep = bake
+    for (const [rid, b] of early) {
+      const r = recipeById.get(rid)!
+      const shelf = r.shelf_life_days ?? 3
+      // as early as 3 days before baking, but it must still be good on the last day it's used
+      const ahead = Math.max(1, Math.min(3, shelf - 1))
+      const d = notBefore(addDays(bake, -ahead))
+      if (d < firstPrep) firstPrep = d
+      const whole = Math.ceil(b - 1e-9)
+      rows.push({ task_date: d, title: `Prep ${r.name} – keep in the fridge`, recipe_id: rid, batches: whole, who: null })
+    }
+
+    // 2) shopping before any prep
+    rows.push({ task_date: notBefore(addDays(firstPrep, -2)), title: 'Order / buy everything on the shopping list', recipe_id: null, batches: null, who: null })
+
+    // 3) doughs & batters that can wait in the fridge, then the baking
+    const baked = Object.entries(plan.batches).filter(([rid, b]) => {
+      const r = recipeById.get(rid)
+      return r && b > 0 && !(r.recipe_type === 'prep_batch' && r.yield_unit !== 'piece')
+    })
+    for (const [rid, b] of baked) {
+      const r = recipeById.get(rid)!
+      const tp = plan.trays[rid]
       const whole = tp ? tp.n : Math.ceil(b - 1e-9)
-      const what = (n: number) => (tp ? ` – ${n} ${tp.label.split(' (')[0].toLowerCase()}${n === 1 ? '' : 's'}` : '')
       const bt = (n: number) => (tp ? null : n)
       const shelf = r.shelf_life_days ?? 2
-      if (r.recipe_type === 'prep_batch' || shelf >= 5) {
-        // keeps well: make it all ahead
-        rows.push({ task_date: notBefore(addDays(start, -Math.min(shelf - 1, 4))), title: `Make ${r.name}${what(whole)}`, recipe_id: rid, batches: bt(whole), who: null })
-      } else if (shelf <= 2 && days.length > 1) {
-        // short shelf life on a multi-day event: split, made the day before each event day
+      const ahead = Number(r.make_ahead_days) || 0
+      // baked on bake day if it still keeps on the last event day; otherwise split by day
+      const keepsAll = (Date.parse(end) - Date.parse(bake)) / 86400000 < shelf
+      const bakes: { d: string; n: number; forDay: string | null }[] = []
+      if (keepsAll || days.length === 1) bakes.push({ d: bake, n: whole, forDay: null })
+      else {
         const per = Math.ceil(whole / days.length)
         let left = whole
-        for (const d of days) {
-          if (left <= 0) break
+        days.forEach((day, k) => {
+          if (left <= 0) return
           const n = Math.min(per, left)
           left -= n
-          rows.push({ task_date: notBefore(addDays(d, -1)), title: `Make ${r.name}${what(n)} (for ${nice(d)})`, recipe_id: rid, batches: bt(n), who: null })
-        }
-      } else {
-        rows.push({ task_date: notBefore(addDays(start, -Math.min(shelf - 1, 2))), title: `Make ${r.name}${what(whole)}`, recipe_id: rid, batches: bt(whole), who: null })
+          bakes.push({ d: k === 0 ? bake : addDays(day, -1), n, forDay: day })
+        })
+      }
+      for (const x of bakes) {
+        const forTxt = x.forDay ? ` (for ${nice(x.forDay)})` : ''
+        if (ahead > 0)
+          rows.push({ task_date: notBefore(addDays(x.d, -ahead)), title: `Mix ${r.name}${trayWord(rid, x.n)}${forTxt} – dough/batter, keep in the fridge`, recipe_id: rid, batches: bt(x.n), who: null })
+        rows.push({ task_date: notBefore(x.d), title: `${ahead > 0 ? 'Bake' : 'Make & bake'} ${r.name}${trayWord(rid, x.n)}${forTxt}`, recipe_id: rid, batches: bt(x.n), who: null })
       }
     }
 
+    // 4) boxes: day 1 boxes on bake day after it cools; later days the evening before
     const boxed = items.filter((i) => parts.some((p) => p.item_id === i.id))
-    for (const d of days) {
+    days.forEach((d, k) => {
       for (const it of boxed) {
         const n = Math.ceil((Number(it.expected_qty || 0) * factor) / days.length)
-        rows.push({ task_date: notBefore(addDays(d, -1)), title: `Assemble & label ${n} × ${it.name} (for ${nice(d)})`, recipe_id: null, batches: null, who: null })
+        rows.push({ task_date: notBefore(k === 0 ? bake : addDays(d, -1)), title: `Cut, assemble & label ${n} × ${it.name} (for ${nice(d)})`, recipe_id: null, batches: null, who: null })
       }
-    }
+    })
     rows.push({ task_date: notBefore(addDays(start, -1)), title: 'Pack the car with the packing list', recipe_id: null, batches: null, who: null })
 
+    if (tasks.length) await supabase.from('booth_event_tasks').delete().eq('event_id', ev.id)
     const { error } = await supabase.from('booth_event_tasks').insert(rows.map((r) => ({ ...r, event_id: ev.id })))
     if (error) return setMsg(error.message)
     load()
@@ -599,6 +640,10 @@ export default function EventPrep({
           <h2 className="flex-1 text-lg font-semibold">
             4. Schedule {tasks.length > 0 && <span className="text-sm font-normal text-[#6b5a52]">({doneCount}/{tasks.length} done)</span>}
           </h2>
+          <label className="flex items-center gap-2 text-sm">
+            Bake day
+            <input type="date" className={`${input} py-1 text-sm`} value={bakeDate} onChange={(e) => saveBakeDate(e.target.value)} />
+          </label>
           <button onClick={suggestSchedule} className={btn2}>
             ✨ Suggest a schedule
           </button>
