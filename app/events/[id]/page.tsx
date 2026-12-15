@@ -50,6 +50,7 @@ export default function EventPlanPage() {
   const [staffDraft, setStaffDraft] = useState({ people: '2', hours: '6' })
   const [newSupply, setNewSupply] = useState('')
   const [query, setQuery] = useState('')
+  const [profitPct, setProfitPct] = useState('40') // profit to aim for, for suggested prices
   const [view, setView] = useState<'plan' | 'prep'>('plan')
 
   const load = useCallback(async () => {
@@ -102,6 +103,21 @@ export default function EventPlanPage() {
   const costMap = new Map(options.map((o) => [o.key, o]))
   const unitCost = (i: EventItem) => (i.recipe_id ? costMap.get(optionKey(i))?.unit_cost ?? 0 : Number(i.unit_cost) || 0)
   const n = eventNumbers(items, costs, unitCost, ev.actual_revenue)
+
+  // Suggested price: the item's cost plus its share of the event's fixed costs (booth fee, staff…,
+  // shared in proportion to each item's cost), after the card fee, keeping the profit % you aim for.
+  // Never below a 30% food-cost price. Rounded up to a nice price.
+  const ingredientsTotal = items.reduce((s, i) => s + unitCost(i) * Number(i.expected_qty || 0), 0)
+  const fixedFactor = ingredientsTotal > 0 ? 1 + n.fixed / ingredientsTotal : 1
+  const nicePrice = (x: number) => (x < 10 ? Math.ceil(x * 2) / 2 : Math.ceil(x))
+  const suggest = (i: EventItem) => {
+    const c = unitCost(i)
+    if (!(c > 0)) return null
+    const keep = 1 - CARD_FEE - (Number(profitPct) || 0) / 100
+    const coverAll = keep > 0 ? (c * fixedFactor) / keep : Infinity
+    const breakEven = (c * fixedFactor) / (1 - CARD_FEE)
+    return { price: nicePrice(Math.max(coverAll, c / 0.3)), breakEven }
+  }
   const s = statusOfEvent(ev.status)
   const set = (k: keyof BoothEvent, v: string | number | null) => setForm((f) => ({ ...f, [k]: v }))
 
@@ -417,12 +433,18 @@ export default function EventPlanPage() {
           <p className="mb-3 text-sm text-[#6b5a52]">
             Prices start at your menu price – change them for the event. “Expected” is how many you think you’ll sell.
           </p>
+          <label className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+            Suggested prices aim to keep
+            <input className={`${input} w-16 text-right`} inputMode="numeric" value={profitPct} onChange={(e) => setProfitPct(e.target.value)} />
+            % profit after ingredients, packaging, card fees and this event’s costs ({money(n.fixed, 0)}).
+          </label>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-sm">
+            <table className="w-full min-w-[780px] text-sm">
               <thead className="text-left text-xs uppercase text-[#6b5a52]">
                 <tr>
                   <th className="py-2">Item</th>
                   <th className="py-2 text-right">Price</th>
+                  <th className="py-2 text-right">Suggested</th>
                   <th className="py-2 text-right">Cost each</th>
                   <th className="py-2 text-right">Expected</th>
                   <th className="py-2 text-right">Sales</th>
@@ -443,7 +465,31 @@ export default function EventPlanPage() {
                         )}
                       </td>
                       <td className="py-2 text-right">
-                        <input className={`${input} w-20 text-right`} inputMode="decimal" defaultValue={i.price} onBlur={(e) => updateItem(i, { price: Number(e.target.value) || 0 })} />
+                        <input
+                          key={`${i.id}-${i.price}`}
+                          className={`${input} w-20 text-right`}
+                          inputMode="decimal"
+                          defaultValue={i.price}
+                          onBlur={(e) => updateItem(i, { price: Number(e.target.value) || 0 })}
+                        />
+                      </td>
+                      <td className="py-2 text-right">
+                        {(() => {
+                          const sg = suggest(i)
+                          if (!sg) return <span className="text-xs text-[#6b5a52]">add its cost</span>
+                          return (
+                            <div>
+                              <button
+                                onClick={() => updateItem(i, { price: sg.price })}
+                                className={`rounded-lg px-2 py-1 font-semibold ${Number(i.price) >= sg.price ? 'text-emerald-700' : 'bg-[#f7e3e0] text-[#620b0b]'}`}
+                                title="Tap to use this price"
+                              >
+                                {money(sg.price)}
+                              </button>
+                              <span className="block text-[11px] text-[#6b5a52]">break-even {money(sg.breakEven)}</span>
+                            </div>
+                          )
+                        })()}
                       </td>
                       <td className="py-2 text-right">
                         {i.recipe_id ? (
