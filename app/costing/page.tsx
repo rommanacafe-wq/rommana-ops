@@ -93,7 +93,8 @@ export default function CostingPage() {
   const supabase = useMemo(() => createClient(), [])
   const { isManager, loading: staffLoading } = useStaff()
 
-  const [tab, setTab] = useState<'menu' | 'charts' | 'overhead' | 'prices'>('menu')
+  const [tab, setTab] = useState<'menu' | 'menuprices' | 'charts' | 'overhead' | 'prices'>('menu')
+  const [priceSearch, setPriceSearch] = useState('')
   const [msg, setMsg] = useState('')
 
   // ---------- menu costs
@@ -463,9 +464,10 @@ export default function CostingPage() {
           {(
             [
               ['menu', 'Menu costs'],
+              ['menuprices', '✏️ Menu prices'],
               ['charts', '📊 Charts'],
               ['overhead', `Rent, wages & overhead${hasRates ? '' : ' ⚠️'}`],
-              ['prices', `Item prices${missingUsed ? ` (${missingUsed} missing)` : ''}`],
+              ['prices', `Stock prices (what you pay)${missingUsed ? ` (${missingUsed} missing)` : ''}`],
             ] as const
           ).map(([k, label]) => (
             <button
@@ -781,6 +783,75 @@ export default function CostingPage() {
               still switch that on). Tap an item to see its sizes and ingredients.
             </p>
           </>
+        )}
+
+        {tab === 'menuprices' && (
+          <section className="rounded-3xl border border-[#e7ddd1] bg-white p-5 shadow-sm">
+            <h2 className="text-lg font-semibold">Menu prices</h2>
+            <p className="mb-3 text-sm text-[#6b5a52]">
+              What you charge customers, before tax. Type a new price and tap away – it saves by itself. The % is the
+              food cost (ingredients ÷ price). Remember to change Square too.
+            </p>
+            <input
+              className={`${input} mb-4 w-full max-w-sm`}
+              placeholder="Search, e.g. latte"
+              value={priceSearch}
+              onChange={(e) => setPriceSearch(e.target.value)}
+            />
+            {(
+              [
+                ['drink', 'Drinks'],
+                ['food', 'Food & desserts'],
+                ['catering', 'Catering'],
+                ['wholesale', 'Wholesale'],
+              ] as const
+            ).map(([k, title]) => {
+              const its = Object.values(
+                rows
+                  .filter((r) => kindOf(r) === k && r.name.toLowerCase().includes(priceSearch.trim().toLowerCase()))
+                  .reduce<Record<string, CostRow[]>>((acc, r) => {
+                    ;(acc[r.recipe_id] ??= []).push(r)
+                    return acc
+                  }, {}),
+              ).sort((a, b) => (a[0].category ?? '').localeCompare(b[0].category ?? '') || a[0].name.localeCompare(b[0].name))
+              if (!its.length) return null
+              return (
+                <div key={k} className="mb-5">
+                  <h3 className="mb-2 text-xs font-bold uppercase tracking-[0.15em] text-[#6b5a52]">{title}</h3>
+                  <ul className="divide-y divide-[#f1e9df]">
+                    {its.map((sizes) => (
+                      <li key={sizes[0].recipe_id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
+                        <span className="min-w-[180px] flex-1 font-semibold">
+                          {sizes[0].name}
+                          {sizes[0].category && <span className="ml-2 text-xs font-normal text-[#6b5a52]">{sizes[0].category}</span>}
+                        </span>
+                        {sizes.map((r) => {
+                          const kk = keyOf(r)
+                          const p = pct(r)
+                          return (
+                            <label key={kk} className="flex items-center gap-1 text-sm">
+                              {r.size_label && <span className="text-[#6b5a52]">{r.size_label.replace(/ \d+oz$/, '')}</span>}
+                              <span>$</span>
+                              <input
+                                className={`${input} w-20 text-right`}
+                                inputMode="decimal"
+                                placeholder="price"
+                                value={priceEdits[kk] ?? (r.price != null ? String(r.price) : '')}
+                                onChange={(e) => setPriceEdits((x) => ({ ...x, [kk]: e.target.value }))}
+                                onBlur={() => savePrice(r)}
+                                onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                              />
+                              {p !== null && <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${pctStyle(p)}`}>{p}%</span>}
+                            </label>
+                          )
+                        })}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )
+            })}
+          </section>
         )}
 
         {tab === 'charts' && (
@@ -1474,7 +1545,7 @@ function Breakdown({ lines, total, perUnit }: { lines?: Line[]; total: number; p
         </tbody>
       </table>
       <p className="mt-2 text-xs text-[#6b5a52]">
-        Anything in red is more than half the cost — worth checking its price in Item prices.
+        Anything in red is more than half the cost — worth checking its price in Stock prices.
       </p>
     </div>
   )

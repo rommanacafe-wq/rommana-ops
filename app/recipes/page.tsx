@@ -1382,14 +1382,18 @@ export default function RecipesPage() {
                     className="rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
                   />
 
-                  <input
-                    placeholder="Selling price"
-                    type="number"
-                    step="0.01"
-                    value={editSellingPrice}
-                    onChange={(e) => setEditSellingPrice(e.target.value)}
-                    className="rounded-2xl border border-[#d9cbbd] px-4 py-3 outline-none focus:border-[#620b0b]"
-                  />
+                  <label className="flex flex-col text-sm text-[#6b5a52]">
+                    Menu price (one size)
+                    <input
+                      placeholder="Menu price"
+                      type="number"
+                      step="0.01"
+                      value={editSellingPrice}
+                      onChange={(e) => setEditSellingPrice(e.target.value)}
+                      className="rounded-2xl border border-[#d9cbbd] px-4 py-3 text-[#2a1a1a] outline-none focus:border-[#620b0b]"
+                    />
+                    <span className="mt-1 text-xs">Items with sizes (M / L / Iced): change prices in Stock → Costs → ✏️ Menu prices.</span>
+                  </label>
 
                   <select
                     value={editPanSize}
