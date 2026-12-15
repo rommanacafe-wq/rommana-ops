@@ -213,8 +213,7 @@ export default function EventPrep({
   }, [parts, recipeCost, itemCost])
 
   // ---------------- actions ----------------
-  async function addPart(itemId: string) {
-    const v = adding[itemId]
+  async function addPart(itemId: string, v: string) {
     if (!v) return
     const [kind, id] = v.split(':')
     const { error } = await supabase
@@ -317,6 +316,15 @@ export default function EventPrep({
   const pickable = recipes.filter((r) => r.recipe_type !== 'prep_batch' || r.yield_unit === 'piece')
   const packaging = stock.filter((s) => /takeout|wrapping|cups|counter/i.test(s.stock_group ?? ''))
   const otherStock = stock.filter((s) => !packaging.includes(s))
+  const allOptions = [
+    ...pickable.map((r) => ({ value: `r:${r.id}`, name: r.name, group: 'Recipe' })),
+    ...packaging.map((x) => ({ value: `s:${x.id}`, name: x.name, group: 'Packaging' })),
+    ...otherStock.map((x) => ({ value: `s:${x.id}`, name: x.name, group: 'Stock' })),
+  ]
+  const searchOptions = (q: string) => {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean)
+    return allOptions.filter((o) => words.every((w) => o.name.toLowerCase().includes(w))).slice(0, 12)
+  }
   const label = (p: Part) => (p.recipe_id ? recipeById.get(p.recipe_id)?.name : stockById.get(p.inventory_item_id!)?.name) ?? '—'
   const unitOf = (p: Part) => (p.recipe_id ? recipeById.get(p.recipe_id)?.yield_unit : stockById.get(p.inventory_item_id!)?.unit) ?? ''
   const panOf = (p: Part) => (p.recipe_id ? panByKey(recipeById.get(p.recipe_id)?.pan_size) : null)
@@ -351,7 +359,7 @@ export default function EventPrep({
       <section className={card}>
         <h2 className="text-lg font-semibold">1. What’s in each item</h2>
         <p className="mb-3 text-sm text-[#6b5a52]">
-          Build each box from your recipes (counted in their pieces) and packaging. Its cost updates the event numbers.
+          Build each box from your recipes (by the piece, a set size like 2×2, or by the tray) and packaging. Its cost updates the event numbers.
         </p>
         {items.length === 0 && <p className="text-sm">Add what you’re selling on the Plan tab first.</p>}
         <div className="space-y-4">
@@ -375,71 +383,67 @@ export default function EventPrep({
                   <p className="mb-2 text-xs text-[#6b5a52]">Sold as is – counted as {it.expected_qty} of this recipe’s own pieces. To sell it cut to a set size (like 2×2 in), add the recipe below and pick the size.</p>
                 )}
                 {ps.map((p) => (
-                  <div key={p.id} className="mb-1 flex flex-wrap items-center gap-2 text-sm">
-                    <input className={`${input} w-20 text-right`} inputMode="decimal" defaultValue={p.qty_per} onBlur={(e) => updatePart(p, Number(e.target.value))} />
-                    {panOf(p) ? (
-                      <select
-                        className={`${input} w-36 text-sm`}
-                        value={p.by_tray ? `t:${p.by_tray}` : p.piece_size ? `p:${p.piece_size}` : ''}
-                        onChange={(e) => updatePieceSize(p, e.target.value)}
-                        title="Count it by pieces of a set size, or by the tray"
-                      >
-                        <optgroup label="By the tray">
-                          <option value="t:quarter">quarter tray</option>
-                          <option value="t:half">half tray</option>
-                          <option value="t:full">full tray</option>
-                        </optgroup>
-                        <optgroup label="By the piece">
-                          {PIECE_SIZES.map((ps) => (
-                            <option key={ps.key} value={ps.key ? `p:${ps.key}` : ''}>
-                              {ps.key ? `${ps.label} pcs` : `${unitOf(p)} (recipe size)`}
-                            </option>
-                          ))}
-                        </optgroup>
-                      </select>
-                    ) : (
-                      <span className="w-16 text-[#6b5a52]">{unitOf(p)}</span>
-                    )}
-                    <span className="flex-1">
-                      {label(p)}
-                      {p.recipe_id ? '' : ' (stock)'}
-                    </span>
-                    <span className="w-20 text-right text-[#6b5a52]">
-                      {money(partCost(p))}
-                    </span>
-                    <button onClick={() => deletePart(p)} className="px-2 text-[#6b5a52]">
-                      ✕
-                    </button>
+                  <div key={p.id} className="mb-2 rounded-xl border border-[#eadfd3] p-2 text-sm">
+                    <div className="flex items-start gap-2">
+                      <span className="flex-1 font-medium">
+                        {label(p)}
+                        {p.recipe_id ? '' : <span className="font-normal text-[#6b5a52]"> (stock)</span>}
+                      </span>
+                      <span className="text-[#6b5a52]">{money(partCost(p))}</span>
+                      <button onClick={() => deletePart(p)} className="px-1 text-[#6b5a52]" aria-label="Remove">
+                        ✕
+                      </button>
+                    </div>
+                    <div className="mt-1 flex items-center gap-2">
+                      <input className={`${input} w-20 text-right`} inputMode="decimal" defaultValue={p.qty_per} onBlur={(e) => updatePart(p, Number(e.target.value))} />
+                      {panOf(p) ? (
+                        <select
+                          className={`${input} min-w-0 flex-1 text-sm`}
+                          value={p.by_tray ? `t:${p.by_tray}` : p.piece_size ? `p:${p.piece_size}` : ''}
+                          onChange={(e) => updatePieceSize(p, e.target.value)}
+                          title="Count it by pieces of a set size, or by the tray"
+                        >
+                          <optgroup label="By the tray">
+                            <option value="t:quarter">quarter tray</option>
+                            <option value="t:half">half tray</option>
+                            <option value="t:full">full tray</option>
+                          </optgroup>
+                          <optgroup label="By the piece">
+                            {PIECE_SIZES.map((ps) => (
+                              <option key={ps.key} value={ps.key ? `p:${ps.key}` : ''}>
+                                {ps.key ? `${ps.label} pcs` : `${unitOf(p)} (recipe size)`}
+                              </option>
+                            ))}
+                          </optgroup>
+                        </select>
+                      ) : (
+                        <span className="text-[#6b5a52]">{unitOf(p)}</span>
+                      )}
+                    </div>
                   </div>
                 ))}
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <select className={`${input} min-w-[240px] flex-1 text-sm`} value={adding[it.id] ?? ''} onChange={(e) => setAdding((a) => ({ ...a, [it.id]: e.target.value }))}>
-                    <option value="">Add to this item…</option>
-                    <optgroup label="Recipes (made in house)">
-                      {pickable.map((r) => (
-                        <option key={r.id} value={`r:${r.id}`}>
-                          {r.name} ({r.yield_unit})
-                        </option>
+                <div className="relative mt-2">
+                  <input
+                    className={`${input} w-full text-sm`}
+                    placeholder="🔍 Search a recipe or packaging to add…"
+                    value={adding[it.id] ?? ''}
+                    onChange={(e) => setAdding((a) => ({ ...a, [it.id]: e.target.value }))}
+                  />
+                  {(adding[it.id] ?? '').trim().length > 0 && (
+                    <div className="mt-1 max-h-72 overflow-y-auto rounded-xl border border-[#d9cbbd] bg-white">
+                      {searchOptions(adding[it.id]).map((o) => (
+                        <button
+                          key={o.value}
+                          onClick={() => addPart(it.id, o.value)}
+                          className="flex w-full items-center justify-between gap-2 border-b border-[#f1e8de] px-3 py-2 text-left text-sm last:border-0 hover:bg-[#f7f1e8]"
+                        >
+                          <span>{o.name}</span>
+                          <span className="shrink-0 text-xs text-[#6b5a52]">{o.group}</span>
+                        </button>
                       ))}
-                    </optgroup>
-                    <optgroup label="Packaging">
-                      {packaging.map((s) => (
-                        <option key={s.id} value={`s:${s.id}`}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="Other stock">
-                      {otherStock.map((s) => (
-                        <option key={s.id} value={`s:${s.id}`}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
-                  <button onClick={() => addPart(it.id)} disabled={!adding[it.id]} className={btn}>
-                    Add
-                  </button>
+                      {searchOptions(adding[it.id]).length === 0 && <p className="px-3 py-2 text-sm text-[#6b5a52]">Nothing found</p>}
+                    </div>
+                  )}
                 </div>
               </div>
             )
