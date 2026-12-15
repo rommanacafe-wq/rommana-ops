@@ -148,3 +148,7 @@ Applied migrations (see Supabase → Database → Migrations):
 - ✨ Suggest estimates each task (shopping 2 h; prep by step times per pot/batch run; mixing by tray count; baking = oven loads × bake time; boxing ~1 min per dessert box) and lays them out one after another from the day's start. Each day shows the total and when it ends, in red over 12 h. Times and minutes can be edited per task; Recipes tab shows them.
 - Bake times filled in: Basboosa 30, cookie batches 14.
 - Bake earlier: per event and recipe ("Bake 1–3 days earlier", only offered when it still keeps to the last day), `booth_events.bake_offsets jsonb`. RIS: Makrouta & Mabrousheh baked Wed Dec 23.
+
+## Qizha: yeast, no cocoa (tested Dec 15)
+- Qizha Tray: cocoa and baking powder removed; 8 g active dry yeast bloomed in the warm water; new Yeast and Rise (45–60 min) steps; make-ahead note: dry mix + olive oil the day before, no yeast/water. $4.84 a quarter tray.
+- Schedule estimates now add rise/rest step time before the oven.
