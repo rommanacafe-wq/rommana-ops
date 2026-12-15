@@ -105,17 +105,17 @@ export function dateRange(e: { start_date: string | null; end_date: string | nul
   return e.end_date && e.end_date !== e.start_date ? `${f(e.start_date)} – ${f(e.end_date)}` : f(e.start_date)
 }
 
-export type MenuOption = { key: string; recipe_id: string; size_label: string | null; name: string; group: string; price: number | null; unit_cost: number }
+export type MenuOption = { key: string; recipe_id: string; size_label: string | null; name: string; group: string; price: number | null; unit_cost: number; prep?: boolean }
 
 /** Every menu item & size with its ingredient cost and menu price (from the Costs report). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function loadMenuOptions(supabase: any): Promise<MenuOption[]> {
   const { data } = await supabase.rpc('menu_cost_report')
   const groupOf = (t: string) =>
-    t === 'drink' ? 'Drinks' : t === 'dessert' ? 'Desserts' : t === 'food' ? 'Food' : t === 'catering_tray' ? 'Catering' : t === 'wholesale' ? 'Wholesale' : 'Other'
+    t === 'drink' ? 'Drinks' : t === 'dessert' ? 'Desserts' : t === 'food' ? 'Food' : t === 'catering_tray' ? 'Catering' : t === 'wholesale' ? 'Wholesale' : t === 'prep_batch' ? 'Prep batch – sell by the bottle/jar' : 'Other'
   return ((data ?? []) as { recipe_id: string; name: string; recipe_type: string; size_label: string | null; unit_cost: number; price: number | null }[])
-    .filter((r) => r.recipe_type !== 'prep_batch')
     .map((r) => ({
+      prep: r.recipe_type === 'prep_batch',
       key: `${r.recipe_id}|${r.size_label ?? ''}`,
       recipe_id: r.recipe_id,
       size_label: r.size_label,
