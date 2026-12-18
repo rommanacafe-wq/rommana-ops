@@ -171,7 +171,7 @@ export default function KitchenPage() {
         {loading ? (
           <p>Loading…</p>
         ) : (
-          Object.entries(groups).map(([g, rows]) => (
+          Object.entries(groups).sort(([a], [b]) => (b.includes("Seasonal") ? 1 : 0) - (a.includes("Seasonal") ? 1 : 0)).map(([g, rows]) => (
             <section key={g} className="mb-5">
               <h2 className="mb-2 text-sm font-bold uppercase tracking-[0.15em] text-[#6b5a52]">{g}</h2>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
