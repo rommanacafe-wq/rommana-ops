@@ -41,6 +41,7 @@ type Drink = {
 
 // Shown when a drink has no photo yet
 const categoryLook: Record<string, { emoji: string; bg: string }> = {
+  Seasonal: { emoji: '❄️', bg: 'bg-[#e3eef6]' },
   'Signature Coffee': { emoji: '☕', bg: 'bg-[#efe3d3]' },
   Lattes: { emoji: '🥛', bg: 'bg-[#f3e6d8]' },
   'Arabi Lattes': { emoji: '🌿', bg: 'bg-[#e8eddc]' },
@@ -97,12 +98,19 @@ export default function BarPage() {
   }, [staffLoading, loadDrinks])
 
   const visible = drinks.filter((d) => d.show_on_bar || (isManager && showDrafts))
-  const categories = ['All', ...Array.from(new Set(visible.map((d) => d.category || 'Other')))]
-  const filtered = visible.filter(
-    (d) =>
-      (category === 'All' || (d.category || 'Other') === category) &&
-      d.name.toLowerCase().includes(search.trim().toLowerCase())
-  )
+  // the seasonal menu always comes first – as a tab and at the top of the list
+  const seasonalFirst = (c: string) => (c === 'Seasonal' ? 0 : 1)
+  const categories = [
+    'All',
+    ...Array.from(new Set(visible.map((d) => d.category || 'Other'))).sort((a, b) => seasonalFirst(a) - seasonalFirst(b)),
+  ]
+  const filtered = visible
+    .filter(
+      (d) =>
+        (category === 'All' || (d.category || 'Other') === category) &&
+        d.name.toLowerCase().includes(search.trim().toLowerCase())
+    )
+    .sort((a, b) => seasonalFirst(a.category || '') - seasonalFirst(b.category || ''))
   const draftCount = drinks.filter((d) => !d.show_on_bar).length
 
   function open(d: Drink) {
