@@ -339,12 +339,31 @@ export default function EventPrep({
       const r = recipeById.get(rid)!
       const shelf = r.shelf_life_days ?? 3
       // as early as 3 days before baking, but it must still be good on the last day it's used
-      const ahead = Math.max(1, Math.min(3, shelf - 1))
+      // thin (1:1) syrup spoils faster and needs the fridge – make it the day before so it takes fridge space for less time
+      const thin = /thin|1:1/i.test(r.name)
+      const ahead = thin ? 1 : Math.max(1, Math.min(3, shelf - 1))
       const d = notBefore(addDays(bake, -ahead))
       if (d < firstPrep) firstPrep = d
       const whole = Math.ceil(b - 1e-9)
-      rows.push({ task_date: d, title: `Prep ${r.name} – keep in the fridge`, recipe_id: rid, batches: whole, who: null, scale: whole })
+      // how to store it
+      const store = /thick|2:1/i.test(r.name)
+        ? 'cool, cover & label; a cool room is fine (fridge if there\'s space)'
+        : /jam|filling|labneh/i.test(r.name)
+          ? 'cool in shallow chafing pans within 2 h, then cover, label & FRIDGE'
+          : /syrup/i.test(r.name) && !thin
+            ? 'cool, bottle or jar, label & fridge'
+            : 'cool in shallow chafing pans, then lidded & labelled containers in the FRIDGE'
+      rows.push({ task_date: d, title: `Prep ${r.name} – ${store}`, recipe_id: rid, batches: whole, who: null, scale: whole })
     }
+    if (early.length)
+      rows.push({
+        task_date: notBefore(addDays(firstPrep, -1)),
+        title:
+          'Make fridge space & get containers ready: move café stock you won\'t need to the back, drinks & cans into a cooler with ice; wash & dry lidded food-grade containers and chafing pans; painter\'s tape + marker for labels (name, date, trays)',
+        recipe_id: null,
+        batches: null,
+        who: null,
+      })
 
     // 2) shopping before any prep
     rows.push({ task_date: notBefore(addDays(firstPrep, -2)), title: 'Order / buy everything on the shopping list', recipe_id: null, batches: null, who: null })
@@ -381,16 +400,16 @@ export default function EventPrep({
         const kind = ahead > 0 ? r.make_ahead_type || 'full' : null
         const aheadTitle =
           kind === 'dry_fat'
-            ? `Rub the fat into the dry mix for ${r.name}${trayWord(rid, x.n)} – NO liquid yet, cover at room temp (not the fridge)`
+            ? `Rub the fat into the dry mix for ${r.name}${trayWord(rid, x.n)} – NO liquid yet, one covered, labelled chafing pan per recipe at room temp (not the fridge, away from the oven)`
             : kind === 'dry'
               ? `Weigh the dry mix for ${r.name}${trayWord(rid, x.n)} – cover`
-              : `Mix ${r.name} dough${trayWord(rid, x.n)} – keep in the fridge`
+              : `Mix ${r.name} dough${trayWord(rid, x.n)} – wrap or press flat in covered pans, label & FRIDGE`
         const bakeTitle =
           kind === 'dry_fat' || kind === 'dry'
-            ? `Add the liquid, mix & bake ${r.name}${trayWord(rid, x.n)}`
+            ? `Add the liquid, mix & bake ${r.name}${trayWord(rid, x.n)} – cool on racks, then wrap`
             : kind === 'full'
-              ? `Bake ${r.name}${trayWord(rid, x.n)}`
-              : `Make & bake ${r.name}${trayWord(rid, x.n)}`
+              ? `Bake ${r.name}${trayWord(rid, x.n)} – cool on racks, then wrap`
+              : `Make & bake ${r.name}${trayWord(rid, x.n)} – cool on racks, then wrap`
         if (kind)
           rows.push({ task_date: notBefore(addDays(x.d, -ahead)), title: aheadTitle + forTxt, recipe_id: rid, batches: bt(x.n), who: null, scale: sc(x.n), tray: tp?.key ?? null })
         rows.push({ task_date: notBefore(x.d), title: bakeTitle + forTxt, recipe_id: rid, batches: bt(x.n), who: null, scale: sc(x.n), tray: tp?.key ?? null })
